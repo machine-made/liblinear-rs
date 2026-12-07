@@ -127,10 +127,11 @@ Per-solver counts and the commands to reproduce them are in
 
 ## Measured speed and memory
 
-On 20 dataset and solver pairs, Rust/C ratios range from **0.854 to 1.549**
-for training time and **0.935 to 1.730** for peak resident memory. Lower is
-better. The machine was an AMD Ryzen 9 9900X with Linux on WSL2. Builds used
-rustc 1.99.1 in release mode and g++ 13.3.0 at `-O2`.
+On 20 dataset and solver pairs, Rust/C ratios range from **1.001 to 1.730**
+for training time, **1.034 to 1.843** for prediction time and **0.911 to
+1.721** for peak resident memory. Lower is better. The CPU was an Intel Xeon
+E5-2620 v3 at 2.40 GHz. Builds used rustc 1.99.1 in release mode and g++
+15.2.0 at `-O2`.
 See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the method, prediction
 times, rerun checks and memory follow-up items. These are stage A measurements.
 
