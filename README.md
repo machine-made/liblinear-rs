@@ -1,9 +1,10 @@
-# liblinear-rs
+![liblinear-rs banner](https://raw.githubusercontent.com/machine-made/liblinear-rs/main/assets/readme-banner-v3.jpg)
 
-[![CI](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml)
-[![Licence: BSD-3-Clause](https://img.shields.io/badge/licence-BSD--3--Clause-blue.svg)](LICENSE)
+[![CI](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml)
+[![MSRV](https://img.shields.io/badge/MSRV-1.99.1-blue.svg)](Cargo.toml)
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
-A pure Rust port of [LIBLINEAR](https://www.csie.ntu.edu.tw/~cjlin/liblinear/)
+`liblinear-rs` is a pure Rust port of [LIBLINEAR](https://www.csie.ntu.edu.tw/~cjlin/liblinear/)
 2.50, the library for linear classification, regression and one-class
 detection on large sparse data. There is no C code, no unsafe code and no
 optional feature.
@@ -126,10 +127,11 @@ Per-solver counts and the commands to reproduce them are in
 
 ## Measured speed and memory
 
-On 20 dataset and solver pairs, Rust/C ratios range from **0.854 to 1.549**
-for training time and **0.935 to 1.730** for peak resident memory. Lower is
-better. The machine was an AMD Ryzen 9 9900X with Linux on WSL2. Builds used
-rustc 1.99.1 in release mode and g++ 13.3.0 at `-O2`.
+On 20 dataset and solver pairs, Rust/C ratios range from **1.001 to 1.730**
+for training time, **1.034 to 1.843** for prediction time and **0.911 to
+1.721** for peak resident memory. Lower is better. The CPU was an Intel Xeon
+E5-2620 v3 at 2.40 GHz. Builds used rustc 1.99.1 in release mode and g++
+15.2.0 at `-O2`.
 See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the method, prediction
 times, rerun checks and memory follow-up items. These are stage A measurements.
 
