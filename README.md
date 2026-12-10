@@ -124,7 +124,16 @@ Per-solver counts and the commands to reproduce them are in
   table test before claiming the same result.
 - Nonfinite inputs have no solver result. A `nu` of 1 has no finite one-class
   result.
-- The crate makes no speed claim.
+
+## Measured speed and memory
+
+On 20 dataset and solver pairs, Rust/C ratios range from **1.001 to 1.730**
+for training time, **1.034 to 1.843** for prediction time and **0.911 to
+1.721** for peak resident memory. Lower is better. The CPU was an Intel Xeon
+E5-2620 v3 at 2.40 GHz. Builds used rustc 1.99.1 in release mode and g++
+15.2.0 at `-O2`.
+See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the method, prediction
+times, rerun checks and memory follow-up items. These are stage A measurements.
 
 ## Build and test
 
