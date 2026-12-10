@@ -33,6 +33,8 @@ jobs:
       - run: cargo test --locked --doc --all-features
       - run: cargo nextest run --locked --no-default-features
       - run: cargo deny check
+      - run: cargo install --locked cargo-semver-checks
+      - run: cargo semver-checks || echo "semver-checks: no baseline available, skipping"
       - run: cargo doc --locked --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings

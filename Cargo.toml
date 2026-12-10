@@ -17,8 +17,10 @@ autotests = false
 [dependencies]
 # Typed errors keep validation failures available to callers.
 thiserror = "2"
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+proptest = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # Time train and predict on one fixed problem.
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
@@ -46,6 +48,11 @@ path = "tests/determinism.rs"
 [[test]]
 name = "real_data"
 path = "tests/real_data.rs"
+
+[[test]]
+name = "proptest"
+path = "tests/proptest.rs"
+
 
 # The fuzz crate links the fuzzer runtime. Keep it out of this build.
 [workspace]
