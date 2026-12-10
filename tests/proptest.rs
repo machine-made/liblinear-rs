@@ -1,378 +1,283 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Proptest round-trip and invariance properties for LIBLINEAR solvers.
-//!
-//! Six seeded properties cover model serialization, deterministic training,
-//! finite predictions, regression, one-class, and initial solutions.
+//! Seeded properties: case-file round trip and solver invariances.
 
 #![expect(
     clippy::unwrap_used,
-    reason = "Proptest strategies construct valid inputs; panics indicate test bugs"
-)]
-#![expect(
     clippy::indexing_slicing,
-    reason = "Proptest strategies construct valid indices"
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic is a test failure, and all sizes are at most 16"
 )]
 
-use liblinear::{Feature, Model, Parameter, Problem, SolverType, train};
+use std::fmt::Write;
+
+use liblinear::{Feature, Model, Parameter, Problem, SolverType, read_problem, train};
 use proptest::{prelude::*, test_runner::RngSeed};
 
-/// Strategy for generating a small, linearly separable classification problem.
-fn separable_problem_strategy() -> impl Strategy<Value = (Problem, Parameter)> {
-    // Two classes, 1-3 features, small number of rows
-    (1_usize..=3, 4_usize..=12).prop_flat_map(|(n_features, n_rows)| {
-        // Generate a random hyperplane: w·x + b = 0
-        prop::array::uniform4(-1.0..=1.0).prop_flat_map(move |w_vals: [f64; 4]| {
-            let w: Vec<f64> = w_vals.into_iter().map(|v| v.clamp(0.1, 5.0)).collect();
-            let b: f64 = 0.5;
+const BINARY: [SolverType; 7] = [
+    SolverType::L2rLr,
+    SolverType::L2rL2lossSvcDual,
+    SolverType::L2rL2lossSvc,
+    SolverType::L2rL1lossSvcDual,
+    SolverType::L1rL2lossSvc,
+    SolverType::L1rLr,
+    SolverType::L2rLrDual,
+];
 
-            // Generate rows on both sides of the hyperplane
-            prop::collection::vec(
-                (
-                    prop::collection::vec(
-                        (1_usize..=n_features, -2.0f64..=2.0f64),
-                        n_features..=n_features,
-                    ),
-                    prop::bool::ANY,
-                ),
-                n_rows..=n_rows,
-            )
-            .prop_map(move |rows_and_labels| {
-                let mut rows = Vec::with_capacity(n_rows);
-                let mut labels = Vec::with_capacity(n_rows);
+/// The binary solvers with an L2 penalty. Their optimum is unique, and they
+/// visit rows, not features, in random order.
+const BINARY_L2: [SolverType; 5] = [
+    SolverType::L2rLr,
+    SolverType::L2rL2lossSvcDual,
+    SolverType::L2rL2lossSvc,
+    SolverType::L2rL1lossSvcDual,
+    SolverType::L2rLrDual,
+];
 
-                for (row_index, (features, is_positive)) in rows_and_labels.into_iter().enumerate()
-                {
-                    let is_positive = match row_index {
-                        0 => true,
-                        1 => false,
-                        _ => is_positive,
-                    };
-                    // Ensure the point is on the correct side of the hyperplane
-                    let dot: f64 = features
-                        .iter()
-                        .zip(w.iter())
-                        .map(|(f, w)| f.1 * w)
-                        .sum::<f64>();
-                    let target_sign = if is_positive { 1.0 } else { -1.0 };
-                    let actual_sign = (dot + b).signum();
+const REGRESSION: [SolverType; 3] = [
+    SolverType::L2rL2lossSvr,
+    SolverType::L2rL2lossSvrDual,
+    SolverType::L2rL1lossSvrDual,
+];
 
-                    // If wrong side, flip one feature
-                    let mut corrected = features;
-                    if (actual_sign - target_sign).abs() > f64::EPSILON && !corrected.is_empty() {
-                        corrected[0].1 = target_sign * corrected[0].1.abs().max(0.5);
-                    }
+const BIAS: f64 = 1.0;
 
-                    let mut row: Vec<Feature> = corrected
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (_idx, val))| Feature {
-                            index: i.checked_add(1).unwrap(),
-                            value: val,
-                        })
-                        .collect();
-                    // Append bias feature
-                    let bias_idx = n_features.checked_add(1).unwrap();
-                    row.push(Feature {
-                        index: bias_idx,
-                        value: 1.0,
-                    });
-
-                    rows.push(row);
-                    labels.push(if is_positive { 1.0 } else { -1.0 });
-                }
-
-                let parameter = Parameter {
-                    solver_type: SolverType::L2rL2lossSvc,
-                    eps: 1e-4,
-                    c: 1.0,
-                    class_weights: Vec::new(),
-                    p: 0.1,
-                    nu: 0.5,
-                    init_sol: None,
-                    regularize_bias: true,
-                    w_recalc: false,
-                };
-
-                let problem = Problem {
-                    solvers: vec![SolverType::L2rL2lossSvc],
-                    parameter: parameter.clone(),
-                    nr_feature: n_features,
-                    bias: 1.0,
-                    labels,
-                    rows,
-                };
-
-                (problem, parameter)
-            })
-        })
+/// Feature values (4 to 12 rows of 1 to 3 values) and one number per row.
+fn table() -> impl Strategy<Value = (Vec<Vec<f64>>, Vec<f64>)> {
+    (1_usize..=3, 4_usize..=12).prop_flat_map(|(width, count)| {
+        (
+            prop::collection::vec(prop::collection::vec(-2.0_f64..=2.0, width), count),
+            prop::collection::vec(-5.0_f64..=5.0, count),
+        )
     })
 }
 
-/// Strategy for generating a regression problem.
-fn regression_problem_strategy() -> impl Strategy<Value = (Problem, Parameter)> {
-    (1_usize..=3, 4_usize..=12).prop_flat_map(|(n_features, n_rows)| {
-        prop::collection::vec(
-            (
-                prop::collection::vec(
-                    (1_usize..=n_features, -2.0f64..=2.0f64),
-                    n_features..=n_features,
-                ),
-                -5.0f64..=5.0f64,
-            ),
-            n_rows..=n_rows,
-        )
-        .prop_map(move |rows_and_targets| {
-            let mut rows = Vec::with_capacity(n_rows);
-            let mut labels = Vec::with_capacity(n_rows);
-
-            for (features, target) in rows_and_targets {
-                let mut row: Vec<Feature> = features
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (_idx, val))| Feature {
-                        index: i.checked_add(1).unwrap(),
-                        value: val,
-                    })
-                    .collect();
-                // Append bias feature
-                let bias_idx = n_features.checked_add(1).unwrap();
-                row.push(Feature {
-                    index: bias_idx,
-                    value: 1.0,
+fn problem(solver: SolverType, values: &[Vec<f64>], labels: Vec<f64>, bias: f64) -> Problem {
+    let width = values[0].len();
+    let rows = values
+        .iter()
+        .map(|row| {
+            let mut features: Vec<Feature> = (1..)
+                .zip(row)
+                .map(|(index, &value)| Feature { index, value })
+                .collect();
+            if bias >= 0.0 {
+                features.push(Feature {
+                    index: width + 1,
+                    value: bias,
                 });
-
-                rows.push(row);
-                labels.push(target);
             }
-
-            let parameter = Parameter {
-                solver_type: SolverType::L2rL2lossSvr,
-                eps: 1e-4,
-                c: 1.0,
-                class_weights: Vec::new(),
-                p: 0.1,
-                nu: 0.5,
-                init_sol: None,
-                regularize_bias: true,
-                w_recalc: false,
-            };
-
-            let problem = Problem {
-                solvers: vec![SolverType::L2rL2lossSvr],
-                parameter: parameter.clone(),
-                nr_feature: n_features,
-                bias: 1.0,
-                labels,
-                rows,
-            };
-
-            (problem, parameter)
+            features
         })
-    })
+        .collect();
+    Problem {
+        solvers: vec![solver],
+        parameter: Parameter {
+            solver_type: solver,
+            eps: 0.01,
+            c: 1.0,
+            class_weights: Vec::new(),
+            p: 0.1,
+            nu: 0.5,
+            init_sol: None,
+            regularize_bias: true,
+            w_recalc: false,
+        },
+        nr_feature: width,
+        bias,
+        labels,
+        rows,
+    }
 }
 
-/// Strategy for generating a one-class SVM problem.
-fn oneclass_problem_strategy() -> impl Strategy<Value = (Problem, Parameter)> {
-    (1_usize..=3, 4_usize..=12).prop_flat_map(|(n_features, n_rows)| {
-        prop::collection::vec(
-            prop::collection::vec(
-                (1_usize..=n_features, -2.0f64..=2.0f64),
-                n_features..=n_features,
-            ),
-            n_rows..=n_rows,
-        )
-        .prop_map(move |features_list| {
-            let mut rows = Vec::with_capacity(n_rows);
-            let mut labels = Vec::with_capacity(n_rows);
+/// Labels of +1 and -1 by the sign of each number. Both classes occur.
+fn two_classes(numbers: &[f64]) -> Vec<f64> {
+    let mut labels: Vec<f64> = numbers.iter().map(|n| n.signum()).collect();
+    labels[0] = 1.0;
+    labels[1] = -1.0;
+    labels
+}
 
-            // One-class SVM ignores bias; set bias negative to omit bias feature
-            let bias = -1.0;
+/// One problem for each solver family.
+fn every_solver(values: &[Vec<f64>], numbers: &[f64]) -> Vec<Problem> {
+    let classes = two_classes(numbers);
+    let mut problems: Vec<Problem> = BINARY
+        .iter()
+        .chain(&[SolverType::McsvmCs])
+        .map(|&solver| problem(solver, values, classes.clone(), BIAS))
+        .collect();
+    problems.extend(
+        REGRESSION
+            .iter()
+            .map(|&solver| problem(solver, values, numbers.to_vec(), BIAS)),
+    );
+    problems.push(problem(
+        SolverType::OneclassSvm,
+        values,
+        vec![1.0; numbers.len()],
+        -1.0,
+    ));
+    problems
+}
 
-            for features in features_list {
-                let row: Vec<Feature> = features
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (_idx, val))| Feature {
-                        index: i.checked_add(1).unwrap(),
-                        value: val,
-                    })
-                    .collect();
-                // No bias feature since bias is negative
+fn bits(values: &[f64]) -> Vec<u64> {
+    values.iter().map(|v| v.to_bits()).collect()
+}
 
-                rows.push(row);
-                labels.push(1.0); // One-class only uses positive labels
-            }
+fn fit(problem: &Problem) -> Model {
+    train(problem, &problem.parameter).unwrap()
+}
 
-            let parameter = Parameter {
-                solver_type: SolverType::OneclassSvm,
-                eps: 1e-4,
-                c: 1.0,
-                class_weights: Vec::new(),
-                p: 0.1,
-                nu: 0.5,
-                init_sol: None,
-                regularize_bias: true,
-                w_recalc: false,
-            };
-
-            let problem = Problem {
-                solvers: vec![SolverType::OneclassSvm],
-                parameter: parameter.clone(),
-                nr_feature: n_features,
-                bias,
-                labels,
-                rows,
-            };
-
-            (problem, parameter)
-        })
-    })
+fn case_file(problem: &Problem) -> String {
+    let parameter = &problem.parameter;
+    let mut text = format!(
+        "solvers {}\nC {}\neps {}\nbias {}\np {}\nnu {}\nregularize_bias {}\nweights {}",
+        parameter.solver_type as i32,
+        parameter.c,
+        parameter.eps,
+        problem.bias,
+        parameter.p,
+        parameter.nu,
+        u8::from(parameter.regularize_bias),
+        parameter.class_weights.len(),
+    );
+    for (label, weight) in &parameter.class_weights {
+        write!(text, " {label} {weight}").unwrap();
+    }
+    write!(
+        text,
+        "\nfeatures {}\nrows {}\ndata\n",
+        problem.nr_feature,
+        problem.rows.len()
+    )
+    .unwrap();
+    for (label, row) in problem.labels.iter().zip(&problem.rows) {
+        write!(text, "{label}").unwrap();
+        // The reader appends the bias feature itself.
+        for feature in row.iter().filter(|f| f.index <= problem.nr_feature) {
+            write!(text, " {}:{}", feature.index, feature.value).unwrap();
+        }
+        text.push('\n');
+    }
+    text
 }
 
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 32,
         rng_seed: RngSeed::Fixed(0x4c49_4e45_4152),
+        failure_persistence: None,
         ..ProptestConfig::default()
     })]
-    /// Property 1: Model serialization round-trip.
-    /// Train a model, serialize it to JSON, deserialize it, and verify predictions are identical.
+
+    /// A problem written in the case format reads back unchanged.
     #[test]
-    fn model_serialization_round_trip(problem_param in separable_problem_strategy()) {
-        let (problem, parameter) = problem_param;
-
-        // Train the model
-        let model = train(&problem, &parameter).unwrap();
-
-        // Serialize to JSON
-        let json = serde_json::to_string(&model).unwrap();
-
-        // Deserialize
-        let model2: Model = serde_json::from_str(&json).unwrap();
-
-        // Predict with both models on the same problem
-        let preds1 = model.predict(&problem).unwrap();
-        let preds2 = model2.predict(&problem).unwrap();
-
-        // Predictions must be bit-identical
-        prop_assert_eq!(preds1.len(), preds2.len());
-        for (p1, p2) in preds1.iter().zip(preds2.iter()) {
-            prop_assert_eq!(p1.to_bits(), p2.to_bits());
-        }
-
-        prop_assert_eq!(model, model2);
+    fn case_file_round_trip(
+        (values, numbers) in table(),
+        c in 0.001_f64..1000.0,
+        weight in 0.001_f64..1000.0,
+        bias in prop_oneof![Just(-1.0), 0.0_f64..10.0],
+        regularize_bias in any::<bool>(),
+    ) {
+        let mut expected = problem(SolverType::L2rLr, &values, numbers, bias);
+        expected.parameter.c = c;
+        expected.parameter.class_weights = vec![(1, weight)];
+        expected.parameter.regularize_bias = regularize_bias;
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("proptest_case.txt");
+        std::fs::write(&path, case_file(&expected)).unwrap();
+        prop_assert_eq!(read_problem(&path).unwrap(), expected);
     }
 
-    /// Property 2: Deterministic training with identical inputs.
-    /// Training twice on the same data with the same parameters yields bit-identical models.
+    /// Two runs on the same input give the same bits, for every solver.
     #[test]
-    fn deterministic_training(problem_param in separable_problem_strategy()) {
-        let (problem, parameter) = problem_param;
-
-        // Train twice
-        let model1 = train(&problem, &parameter).unwrap();
-        let model2 = train(&problem, &parameter).unwrap();
-
-        prop_assert_eq!(&model1, &model2);
-
-        // Predictions must match
-        let preds1 = model1.predict(&problem).unwrap();
-        let preds2 = model2.predict(&problem).unwrap();
-        prop_assert_eq!(preds1.len(), preds2.len());
-        for (p1, p2) in preds1.iter().zip(preds2.iter()) {
-            prop_assert_eq!(p1.to_bits(), p2.to_bits());
+    fn training_is_deterministic((values, numbers) in table()) {
+        for problem in every_solver(&values, &numbers) {
+            let first = fit(&problem);
+            let second = fit(&problem);
+            prop_assert_eq!(bits(&first.weights), bits(&second.weights));
+            prop_assert_eq!(first.rho.map(f64::to_bits), second.rho.map(f64::to_bits));
         }
     }
 
-    /// Property 3: Model trains and produces valid predictions on separable data.
-    /// Training on data with large C should produce a model that makes predictions.
+    /// A feature that no row uses gets weight zero and changes no other weight.
+    /// The L1 solvers are left out: they visit features in random order, so one
+    /// more feature changes their path.
     #[test]
-    fn model_trains_on_separable_data(problem_param in separable_problem_strategy()) {
-        let (problem, mut parameter) = problem_param;
-
-        // Use a large C to enforce hard margin on separable data
-        parameter.c = 1000.0;
-        parameter.eps = 1e-6;
-
-        let model = train(&problem, &parameter).unwrap();
-        let predictions = model.predict(&problem).unwrap();
-
-        // Should produce one prediction per training point
-        prop_assert_eq!(predictions.len(), problem.labels.len());
-
-        // All predictions should be finite
-        for pred in &predictions {
-            prop_assert!(pred.is_finite());
+    fn unused_feature_changes_nothing((values, numbers) in table()) {
+        let classes = two_classes(&numbers);
+        for (solver, labels) in BINARY_L2
+            .iter()
+            .map(|&s| (s, &classes))
+            .chain(REGRESSION.iter().map(|&s| (s, &numbers)))
+        {
+            let narrow = problem(solver, &values, labels.clone(), -1.0);
+            let mut wide = narrow.clone();
+            wide.nr_feature += 1;
+            let mut expected = fit(&narrow).weights;
+            expected.push(0.0);
+            // `==` on purpose: a zero weight may carry either sign.
+            prop_assert_eq!(fit(&wide).weights, expected, "{:?}", solver);
         }
     }
 
-    /// Property 4: Regression model round-trip.
-    /// Regression models also serialize/deserialize correctly.
+    /// Swapping the two classes negates every weight. The solver puts the rows
+    /// of one class first, so the swap also changes the row order, and the two
+    /// runs agree only as closely as each one reaches the optimum. At eps 1e-8
+    /// that is far inside 1e-3.
     #[test]
-    fn regression_model_round_trip(problem_param in regression_problem_strategy()) {
-        let (problem, parameter) = problem_param;
-
-        let model = train(&problem, &parameter).unwrap();
-
-        let json = serde_json::to_string(&model).unwrap();
-        let model2: Model = serde_json::from_str(&json).unwrap();
-
-        let preds1 = model.predict(&problem).unwrap();
-        let preds2 = model2.predict(&problem).unwrap();
-
-        prop_assert_eq!(preds1.len(), preds2.len());
-        for (p1, p2) in preds1.iter().zip(preds2.iter()) {
-            prop_assert_eq!(p1.to_bits(), p2.to_bits());
+    fn swapping_classes_negates_weights((values, numbers) in table()) {
+        let labels = two_classes(&numbers);
+        let swapped: Vec<f64> = labels.iter().map(|y| -y).collect();
+        for solver in BINARY_L2 {
+            let weights = |labels: &[f64]| {
+                let mut problem = problem(solver, &values, labels.to_vec(), BIAS);
+                problem.parameter.eps = 1e-8;
+                fit(&problem).weights
+            };
+            for (a, b) in weights(&labels).iter().zip(weights(&swapped)) {
+                prop_assert!((a + b).abs() <= 1e-3, "{:?}: {} and {}", solver, a, b);
+            }
         }
     }
 
-    /// Property 5: One-class model round-trip.
-    /// One-class SVM models also serialize/deserialize correctly.
+    /// Data with a margin of at least 0.5 about a known plane is classified
+    /// without error at large C. The known plane then costs at most 25, and one
+    /// wrong row would cost at least C = 1000.
     #[test]
-    fn oneclass_model_round_trip(problem_param in oneclass_problem_strategy()) {
-        let (problem, parameter) = problem_param;
-
-        let model = train(&problem, &parameter).unwrap();
-
-        let json = serde_json::to_string(&model).unwrap();
-        let model2: Model = serde_json::from_str(&json).unwrap();
-
-        let preds1 = model.predict(&problem).unwrap();
-        let preds2 = model2.predict(&problem).unwrap();
-
-        prop_assert_eq!(preds1.len(), preds2.len());
-        for (p1, p2) in preds1.iter().zip(preds2.iter()) {
-            prop_assert_eq!(p1.to_bits(), p2.to_bits());
+    fn separable_data_is_classified(
+        (mut values, numbers) in table(),
+        plane in prop::collection::vec(0.5_f64..=2.0, 3),
+        margins in prop::collection::vec(0.5_f64..=2.0, 12),
+    ) {
+        let labels = two_classes(&numbers);
+        for ((row, &label), &margin) in values.iter_mut().zip(&labels).zip(&margins) {
+            let rest: f64 = row.iter().zip(&plane).skip(1).map(|(x, w)| x * w).sum();
+            // Solve the first value so that label * (w.x + 0.5) = margin.
+            row[0] = (label * margin - 0.5 - rest) / plane[0];
         }
+        let mut problem = problem(SolverType::L2rL2lossSvc, &values, labels, BIAS);
+        problem.parameter.c = 1000.0;
+        problem.parameter.eps = 1e-6;
+        prop_assert_eq!(fit(&problem).predict(&problem).unwrap(), problem.labels);
     }
 
-    /// Property 6: Training with different init_sol produces valid models.
-    /// This tests that the solver actually uses the initial solution when provided.
+    /// With a loose stopping tolerance the primal solvers take no step, so the
+    /// model holds the initial solution that the caller gave.
     #[test]
-    fn init_sol_affects_training(problem_param in separable_problem_strategy()) {
-        let (problem, mut parameter) = problem_param;
-
-        let n_features = problem.nr_feature;
-        let has_bias = problem.bias >= 0.0;
-        let n = n_features.checked_add(usize::from(has_bias)).unwrap();
-        // For binary classification (L2rL2lossSvc), columns = 1
-        let columns = 1;
-        let size = n.checked_mul(columns).unwrap();
-
-        // Train without init_sol
-        parameter.init_sol = None;
-        let model1 = train(&problem, &parameter).unwrap();
-
-        // Train with init_sol (correct size, small finite values)
-        parameter.init_sol = Some(vec![0.1; size]);
-        let model2 = train(&problem, &parameter).unwrap();
-
-        // Both should produce valid models (no panics, predictions work)
-        let _ = model1.predict(&problem).unwrap();
-        let _ = model2.predict(&problem).unwrap();
-
-        // Models should be valid
-        prop_assert!(model1.weights.len() >= n.saturating_sub(1));
-        prop_assert!(model2.weights.len() >= n.saturating_sub(1));
+    fn initial_solution_is_the_start(
+        (values, numbers) in table(),
+        start in prop::collection::vec(-0.01_f64..=0.01, 4),
+    ) {
+        let classes = two_classes(&numbers);
+        for (solver, labels) in [
+            (SolverType::L2rLr, &classes),
+            (SolverType::L2rL2lossSvc, &classes),
+            (SolverType::L2rL2lossSvr, &numbers),
+        ] {
+            let mut problem = problem(solver, &values, labels.clone(), BIAS);
+            let start = start[..=values[0].len()].to_vec();
+            problem.parameter.eps = 1e30;
+            problem.parameter.init_sol = Some(start.clone());
+            prop_assert_eq!(bits(&fit(&problem).weights), bits(&start), "{:?}", solver);
+        }
     }
 }

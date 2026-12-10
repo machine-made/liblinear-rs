@@ -26,8 +26,9 @@ use crate::Error;
 /// assert_eq!(SolverType::try_from(2)? as i32, 2);
 /// # Ok::<(), liblinear::Error>(())
 /// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(i32)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub enum SolverType {
     /// L2-regularized logistic regression.
     ///
@@ -142,8 +143,10 @@ impl TryFrom<i32> for SolverType {
 /// };
 /// assert_eq!(parameter.c.to_bits(), 1.0_f64.to_bits());
 /// ```
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
+    /// Solver number for this call.
+    ///
     /// ```
     /// # use liblinear::{Parameter, SolverType};
     /// # let parameter = Parameter { solver_type: SolverType::L2rLr, eps: 0.1, c: 1.0, class_weights: Vec::new(), p: 0.1, nu: 0.5, init_sol: None, regularize_bias: true, w_recalc: false };

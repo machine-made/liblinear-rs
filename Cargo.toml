@@ -17,7 +17,6 @@ autotests = false
 [dependencies]
 # Typed errors keep validation failures available to callers.
 thiserror = "2"
-serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 proptest = "1"
@@ -52,7 +51,6 @@ path = "tests/real_data.rs"
 [[test]]
 name = "proptest"
 path = "tests/proptest.rs"
-
 
 # The fuzz crate links the fuzzer runtime. Keep it out of this build.
 [workspace]

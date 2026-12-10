@@ -53,14 +53,10 @@ jobs:
           PR_BASELINE: ${{ github.event.pull_request.base.sha }}
           PUSH_BASELINE: ${{ github.event.before }}
         run: |
-          baseline="$PR_BASELINE"
-          if [ -z "$baseline" ]; then
-            baseline="$PUSH_BASELINE"
-          fi
-          if [ -z "$baseline" ] || [ "$baseline" = "0000000000000000000000000000000000000000" ]; then
-            baseline=HEAD^
-          fi
-          cargo semver-checks --baseline-rev "$baseline"
+          baseline="${PR_BASELINE:-${PUSH_BASELINE:-origin/main}}"
+          # The version stays 0.0.1, and cargo-semver-checks then runs no check.
+          # --release-type minor makes it run every check for a breaking change.
+          cargo semver-checks --baseline-rev "$baseline" --release-type minor
 
   msrv:
     runs-on: ubuntu-latest
