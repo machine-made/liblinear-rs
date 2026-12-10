@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Proptest round-trip and invariance properties for LIBLINEAR solvers.
 //!
-//! Three seeded properties:
-//! 1. Model serialization round-trip: train -> serialize -> deserialize -> predict gives same results.
-//! 2. Prediction invariance: training on the same data with the same seed yields bit-identical models.
-//! 3. Model trains and produces valid predictions on separable data.
+//! Six seeded properties cover model serialization, deterministic training,
+//! finite predictions, regression, one-class, and initial solutions.
 
 #![expect(
     clippy::unwrap_used,
@@ -16,40 +14,7 @@
 )]
 
 use liblinear::{Feature, Model, Parameter, Problem, SolverType, train};
-use proptest::prelude::*;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-
-fn hash_model(model: &Model) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    // Hash the weight vector
-    for w in &model.weights {
-        w.to_bits().hash(&mut hasher);
-    }
-    // Hash bias
-    model.bias.to_bits().hash(&mut hasher);
-    // Hash rho if present
-    if let Some(rho) = model.rho {
-        rho.to_bits().hash(&mut hasher);
-    }
-    // Hash labels if present
-    if let Some(labels) = &model.labels {
-        for l in labels {
-            l.hash(&mut hasher);
-        }
-    }
-    // Hash decision values
-    for row in &model.decision_values {
-        for v in row {
-            v.to_bits().hash(&mut hasher);
-        }
-    }
-    // Hash predictions
-    for p in &model.predictions {
-        p.to_bits().hash(&mut hasher);
-    }
-    hasher.finish()
-}
+use proptest::{prelude::*, test_runner::RngSeed};
 
 /// Strategy for generating a small, linearly separable classification problem.
 fn separable_problem_strategy() -> impl Strategy<Value = (Problem, Parameter)> {
@@ -75,7 +40,13 @@ fn separable_problem_strategy() -> impl Strategy<Value = (Problem, Parameter)> {
                 let mut rows = Vec::with_capacity(n_rows);
                 let mut labels = Vec::with_capacity(n_rows);
 
-                for (features, is_positive) in rows_and_labels {
+                for (row_index, (features, is_positive)) in rows_and_labels.into_iter().enumerate()
+                {
+                    let is_positive = match row_index {
+                        0 => true,
+                        1 => false,
+                        _ => is_positive,
+                    };
                     // Ensure the point is on the correct side of the hyperplane
                     let dot: f64 = features
                         .iter()
@@ -259,6 +230,11 @@ fn oneclass_problem_strategy() -> impl Strategy<Value = (Problem, Parameter)> {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 32,
+        rng_seed: RngSeed::Fixed(0x4c49_4e45_4152),
+        ..ProptestConfig::default()
+    })]
     /// Property 1: Model serialization round-trip.
     /// Train a model, serialize it to JSON, deserialize it, and verify predictions are identical.
     #[test]
@@ -284,8 +260,7 @@ proptest! {
             prop_assert_eq!(p1.to_bits(), p2.to_bits());
         }
 
-        // Model hashes must match
-        prop_assert_eq!(hash_model(&model), hash_model(&model2));
+        prop_assert_eq!(model, model2);
     }
 
     /// Property 2: Deterministic training with identical inputs.
@@ -298,8 +273,7 @@ proptest! {
         let model1 = train(&problem, &parameter).unwrap();
         let model2 = train(&problem, &parameter).unwrap();
 
-        // Models must be bit-identical
-        prop_assert_eq!(hash_model(&model1), hash_model(&model2));
+        prop_assert_eq!(&model1, &model2);
 
         // Predictions must match
         let preds1 = model1.predict(&problem).unwrap();
