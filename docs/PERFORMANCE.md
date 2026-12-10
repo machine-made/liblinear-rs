@@ -37,7 +37,7 @@ ratio range is **1.034 to 1.843**. The peak resident memory
 ratio range is **0.911 to 1.721**.
 
 1. Use all 20 pairs from the passing real-data parity report, with its parameters. Check the pinned download and text hashes. Keep the data outside the repository.
-2. Build the unchanged C sources with `g++ -std=c++11 -O2`, as in `reference/BUILD.md`. Reuse the reference case reader. Build the Rust example with `cargo build --locked --release`.
+2. Build the unchanged C sources with `g++ -std=c++11 -O2`, as in `reference/BUILD.md`. Reuse the reference case reader. Build the Rust example with `cargo build --locked --release --example speed_vs_c`.
 3. Warm up each program once per pair. Run ten C/Rust pairs in that order, one thread per process, at nice 19 under `jobscope`.
 4. Use a monotonic clock inside each process around train and predict calls only. Leave file reads, startup and output outside the clocks.
 5. Record the median, minimum and maximum of each time. Use GNU time `%M` for each process peak RSS in KiB. Report its median and range, plus the Rust/C ratios.
