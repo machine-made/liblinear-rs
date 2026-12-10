@@ -59,10 +59,8 @@ use crate::{Error, Parameter, Problem, SolverType};
 /// assert_eq!(model.weights.len(), 1);
 /// # Ok::<(), liblinear::Error>(())
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Model {
-    /// Holds the solver number, C and eps saved in each result.
-    ///
     /// ```
     /// # use liblinear::{Feature, Parameter, Problem, SolverType, train};
     /// # let parameter = Parameter { solver_type: SolverType::L2rL2lossSvc, eps: 0.1, c: 1.0, class_weights: Vec::new(), p: 0.1, nu: 0.5, init_sol: None, regularize_bias: true, w_recalc: false };

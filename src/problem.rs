@@ -18,7 +18,7 @@ use crate::{Error, Parameter, SolverType};
 /// let feature = Feature { index: 1, value: -0.5 };
 /// assert_eq!(feature.value.to_bits(), (-0.5_f64).to_bits());
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Feature {
     /// Feature index. The first feature is 1.
     ///
@@ -61,10 +61,8 @@ pub struct Feature {
 /// };
 /// assert_eq!(problem.rows.len(), 1);
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Problem {
-    /// Solver numbers in case order.
-    ///
     /// ```
     /// # use liblinear::{Feature, Parameter, Problem, SolverType};
     /// # let parameter = Parameter { solver_type: SolverType::L2rL2lossSvc, eps: 0.1, c: 1.0, class_weights: Vec::new(), p: 0.1, nu: 0.5, init_sol: None, regularize_bias: true, w_recalc: false };
