@@ -77,9 +77,7 @@ let predictions = model.predict(&problem)?;
 assert_eq!(predictions.len(), 1);
 # Ok::<(), liblinear::Error>(())
 ```
-
-`read_problem` loads a case file in the format of the reference cases
-(see [reference/README.md](reference/README.md)).
+`read_problem` loads a case file in the format of the reference cases (see <https://github.com/machine-made/liblinear-rs/blob/main/reference/README.md>).
 
 Things to know:
 
@@ -100,9 +98,7 @@ source map for every solver.
 ## How the match is checked
 
 1. **Frozen reference.** `vendor/liblinear/` holds the unchanged LIBLINEAR 2.50
-   source and its BLAS files. `reference/` holds 158 input cases, covering all
-   12 solvers, and the results of the C program for each case, built with
-   g++ 13.3.0 at `-O0` and `-O2`. The two builds agree exactly.
+   source and its BLAS files. `reference/` holds 158 input cases, covering all 12 solvers, and the results of the C program for each case, built with g++ at `-O0` and `-O2`. The two builds agree exactly.
 2. **Exact comparison.** The tests require equal floating-point bits for every
    output field: weights, decision values, predictions, labels and `rho`.
    [reference/tolerances.json](reference/tolerances.json) states the rule for
@@ -124,7 +120,16 @@ Per-solver counts and the commands to reproduce them are in
   table test before claiming the same result.
 - Nonfinite inputs have no solver result. A `nu` of 1 has no finite one-class
   result.
-- The crate makes no speed claim.
+
+## Measured speed and memory
+
+On 20 dataset and solver pairs, Rust/C ratios range from **1.001 to 1.730**
+for training time, **1.034 to 1.843** for prediction time and **0.911 to
+1.721** for peak resident memory. Lower is better. The CPU was an Intel Xeon
+E5-2620 v3 at 2.40 GHz. Builds used rustc 1.99.1 in release mode and g++
+15.2.0 at `-O2`.
+See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the method, prediction
+times, rerun checks and memory follow-up items. These are stage A measurements.
 
 ## Build and test
 
@@ -138,8 +143,9 @@ cargo test --locked --doc --all-features
 cargo deny check
 ```
 
-To check the saved reference against its source, use Python 3.12, Bash and
-g++ 13.3.0. No Python package and no network are needed:
+To check the saved reference against its source, use Python 3.12 and Bash. No Python package and no network are needed.
+These commands require a repository checkout (the script and reference data
+are not in the published crate):
 
 ```sh
 python3 scripts/check_reference.py

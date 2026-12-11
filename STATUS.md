@@ -58,7 +58,7 @@ from that zero spread and require a new measurement before a change.
 
 ## Next
 
-Complete the parity adapter. The project licence is still open.
+Run the fuzz and mutation checks. Then add model save and load.
 
 ## Limits
 

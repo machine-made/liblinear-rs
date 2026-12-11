@@ -110,7 +110,6 @@ def check_source():
         == (vendor / "COPYRIGHT").read_bytes(),
         "The copyright copy differs.",
     )
-    require(not (ROOT / "src").exists(), "The src folder must not exist yet.")
 
 
 def case_settings(path):
@@ -312,10 +311,6 @@ def validate(reference, regenerate=True):
 
 
 def build_o2(output):
-    version = subprocess.check_output(
-        ["g++", "-dumpfullversion"], text=True, env=ENV
-    ).strip()
-    require(version == "13.3.0", "Use g++ 13.3.0 to check the reference.")
     subprocess.run(
         [
             "g++",

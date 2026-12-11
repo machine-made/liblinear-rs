@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a comparison of training time, prediction time and peak memory with LIBLINEAR 2.50 on 20 real dataset and solver pairs
+- Fixed the reference check for the finished port; limited the crate package to library sources, benches, examples and release documents, excluding reference data and tests
 ## 0.0.1
 
 - Added a pure Rust port of LIBLINEAR 2.50 with no C code, no unsafe code and no optional feature
