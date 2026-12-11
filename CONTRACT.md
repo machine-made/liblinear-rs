@@ -50,7 +50,7 @@ stop-test scales; eps is not a limit on prediction error. Classification
 labels must be integers in the i32 range for train. The file reader keeps
 finite labels as f64 so that it can also read regression cases.
 
-The case format is in the repository at <https://github.com/machine-made/liblinear-rs/blob/main/reference/README.md>. Every header with extra scalar values, invalid counts, nonfinite numbers, unordered indices, indices outside 1 through f, or a wrong row count returns `Error`.
+The case format is in the repository at <https://github.com/machine-made/liblinear-rs/blob/main/reference/README.md>. Every header field is required. Blank lines are skipped. Unknown keys, repeated keys, extra scalar values, invalid counts, nonfinite numbers, unordered indices, indices outside 1 through f, or a wrong row count return `Error`.
 Vectors replace the C end markers. Bias is appended once, including when
 its value is zero. The reader checks the file shape; it does not check the
 solver-specific parameter rules. Thus a file with finite C of zero can be
