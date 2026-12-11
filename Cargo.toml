@@ -21,6 +21,7 @@ include = [
     "THIRD-PARTY-NOTICES",
     "CHANGELOG.md",
     "CONTRACT.md",
+    "reference/README.md",
     "Cargo.toml",
     "!reference/**",
     "!tests/**",

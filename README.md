@@ -77,9 +77,8 @@ let predictions = model.predict(&problem)?;
 assert_eq!(predictions.len(), 1);
 # Ok::<(), liblinear::Error>(())
 ```
-
 `read_problem` loads a case file in the format of the reference cases
-(see [reference/README.md](reference/README.md)).
+(see [reference/README.md](reference/README.md) in the repository).
 
 Things to know:
 
@@ -148,7 +147,9 @@ cargo deny check
 ```
 
 To check the saved reference against its source, use Python 3.12, Bash and
-g++ 13.3.0. No Python package and no network are needed:
+g++ 13.3.0. No Python package and no network are needed.
+These commands require a repository checkout (the script and reference data
+are not in the published crate):
 
 ```sh
 python3 scripts/check_reference.py
