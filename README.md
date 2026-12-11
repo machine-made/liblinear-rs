@@ -77,8 +77,7 @@ let predictions = model.predict(&problem)?;
 assert_eq!(predictions.len(), 1);
 # Ok::<(), liblinear::Error>(())
 ```
-`read_problem` loads a case file in the format of the reference cases
-(see [reference/README.md](reference/README.md) in the repository).
+`read_problem` loads a case file in the format of the reference cases (see <https://github.com/machine-made/liblinear-rs/blob/main/reference/README.md>).
 
 Things to know:
 
@@ -99,9 +98,7 @@ source map for every solver.
 ## How the match is checked
 
 1. **Frozen reference.** `vendor/liblinear/` holds the unchanged LIBLINEAR 2.50
-   source and its BLAS files. `reference/` holds 158 input cases, covering all
-   12 solvers, and the results of the C program for each case, built with
-   g++ 13.3.0 at `-O0` and `-O2`. The two builds agree exactly.
+   source and its BLAS files. `reference/` holds 158 input cases, covering all 12 solvers, and the results of the C program for each case, built with g++ at `-O0` and `-O2`. The two builds agree exactly.
 2. **Exact comparison.** The tests require equal floating-point bits for every
    output field: weights, decision values, predictions, labels and `rho`.
    [reference/tolerances.json](reference/tolerances.json) states the rule for
@@ -146,8 +143,7 @@ cargo test --locked --doc --all-features
 cargo deny check
 ```
 
-To check the saved reference against its source, use Python 3.12, Bash and
-g++ 13.3.0. No Python package and no network are needed.
+To check the saved reference against its source, use Python 3.12 and Bash. No Python package and no network are needed.
 These commands require a repository checkout (the script and reference data
 are not in the published crate):
 

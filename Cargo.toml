@@ -21,9 +21,9 @@ include = [
     "THIRD-PARTY-NOTICES",
     "CHANGELOG.md",
     "CONTRACT.md",
-    "reference/README.md",
     "Cargo.toml",
     "!reference/**",
+    "reference/README.md",
     "!tests/**",
 ]
 # Parity checks that call crate-private hooks are modules of the library.
