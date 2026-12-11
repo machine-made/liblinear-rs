@@ -11,6 +11,20 @@ repository = "https://github.com/machine-made/liblinear-rs"
 readme = "README.md"
 keywords = ["liblinear", "svm", "logistic-regression", "machine-learning", "classification"]
 categories = ["algorithms", "science"]
+include = [
+    "src/**",
+    "benches/solvers.rs",
+    "examples/speed_vs_c.rs",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "THIRD-PARTY-NOTICES",
+    "CHANGELOG.md",
+    "CONTRACT.md",
+    "Cargo.toml",
+    "!reference/**",
+    "!tests/**",
+]
 # Parity checks that call crate-private hooks are modules of the library.
 autotests = false
 

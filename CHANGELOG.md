@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added a comparison of training time, prediction time and peak memory with LIBLINEAR 2.50 on 20 real dataset and solver pairs
+- Fixed `scripts/check_reference.py` for the finished port and limited the crate package to the library sources and release documents
 
 ## 0.0.1
 
