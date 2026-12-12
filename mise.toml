@@ -1,0 +1,13 @@
+[tasks.check]
+description = "Run the CI gate commands: python scripts, fmt, clippy, nextest, doctests, deny, doc, semver-checks"
+run = [
+  "python3 -I scripts/test_real_data_scripts.py",
+  "cargo fmt --all -- --check",
+  "cargo clippy --locked --all-targets --all-features -- -D warnings",
+  "cargo nextest run --locked --all-features",
+  "cargo test --locked --doc --all-features",
+  "cargo nextest run --locked --no-default-features",
+  "cargo deny check",
+  "RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps --all-features",
+  "cargo semver-checks --baseline-rev origin/main --release-type minor",
+]
