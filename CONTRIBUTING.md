@@ -13,8 +13,9 @@ same commands on your machine before you open the pull request:
 mise run check
 ```
 
-This runs the steps of the `rust` and `semver` jobs of the workflow and
-stops at the first failure. The `msrv` job stays on CI only.
+This runs the steps of the `rust` and `semver` jobs of the workflow. It
+also checks the frozen reference with `python3 scripts/check_reference.py`.
+The task stops at the first failure. The `msrv` job stays on CI only.
 
 ## Port code
 

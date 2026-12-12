@@ -2,6 +2,7 @@
 description = "Run the CI gate commands: python scripts, fmt, clippy, nextest, doctests, deny, doc, semver-checks"
 run = [
   "python3 -I scripts/test_real_data_scripts.py",
+  "python3 scripts/check_reference.py",
   "cargo fmt --all -- --check",
   "cargo clippy --locked --all-targets --all-features -- -D warnings",
   "cargo nextest run --locked --all-features",
