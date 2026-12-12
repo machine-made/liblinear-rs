@@ -7,7 +7,15 @@ Send all changes as pull requests. Do not push to `main`.
 ## Gates
 
 Each pull request must pass the gates in `.github/workflows/ci.yml`. Run the
-same commands on your machine before you open the pull request.
+same commands on your machine before you open the pull request:
+
+```sh
+mise run check
+```
+
+This runs the steps of the `rust` and `semver` jobs of the workflow. It
+also checks the frozen reference with `python3 scripts/check_reference.py`.
+The task stops at the first failure. The `msrv` job stays on CI only.
 
 ## Port code
 
