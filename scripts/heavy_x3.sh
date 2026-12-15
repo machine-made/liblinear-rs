@@ -85,19 +85,31 @@ check_tools() {
 installed_toolchain=false
 installed_cargo_fuzz=false
 
+remove_one() {
+    if [[ $dry_run == true ]]; then
+        printf 'Remove after the run, only if this run installed it:\n'
+    fi
+    if ! run "$@"; then
+        printf 'Removal failed: %s\n' "$*" >&2
+        return 1
+    fi
+}
+
+# Remove the nightly and cargo-fuzz only when this run installed them.
+remove_fuzz_installs() {
+    if [[ $dry_run == true || $installed_toolchain == true ]]; then
+        remove_one rustup toolchain uninstall "$FUZZ_TOOLCHAIN"
+    fi
+    if [[ $dry_run == true || $installed_cargo_fuzz == true ]]; then
+        remove_one cargo uninstall cargo-fuzz
+    fi
+}
+
 # Cleanup handler registered on exit and signals.
-# Removes only installations created by this run.
 cleanup_on_exit() {
     local exit_code=$?
     if [[ $dry_run == false ]]; then
-        local status=0
-        if [[ $installed_toolchain == true ]]; then
-            remove_one rustup toolchain uninstall "$FUZZ_TOOLCHAIN" || status=1
-        fi
-        if [[ $installed_cargo_fuzz == true ]]; then
-            remove_one cargo uninstall cargo-fuzz || status=1
-        fi
-        # Preserve original exit/signal status.
+        remove_fuzz_installs
         exit "$exit_code"
     fi
 }
@@ -106,35 +118,25 @@ trap cleanup_on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-remove_one() {
-    if [[ $dry_run == true ]]; then
-        printf 'Remove after the run:\n'
-    fi
-    if ! run "$@"; then
-        printf 'Removal failed: %s\n' "$*" >&2
-        return 1
-    fi
-}
-
 run_fuzz() {
     check_tools
     if [[ $dry_run == true ]]; then
         printf 'Check rustup toolchain list; install only if %s is missing:\n' "$FUZZ_TOOLCHAIN"
         run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
-        return
-    fi
-    # Install toolchain only if missing; track ownership.
-    if ! rustup toolchain list | awk -v wanted="$FUZZ_TOOLCHAIN" '
+    elif ! rustup toolchain list | awk -v wanted="$FUZZ_TOOLCHAIN" '
         $1 == wanted || index($1, wanted "-") == 1 {found = 1}
         END {exit !found}
     '; then
-        run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
         installed_toolchain=true
+        run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal || return 1
     fi
-    # Install cargo-fuzz only if missing; track ownership.
-    if ! command -v cargo-fuzz >/dev/null 2>&1; then
-        cargo_command install --locked cargo-fuzz
+    if [[ $dry_run == true ]]; then
+        if ! command -v cargo-fuzz >/dev/null 2>&1; then
+            cargo_command install --locked cargo-fuzz
+        fi
+    elif ! command -v cargo-fuzz >/dev/null 2>&1; then
         installed_cargo_fuzz=true
+        cargo_command install --locked cargo-fuzz || return 1
     fi
     local target status=0 code
     for target in read_problem train predict; do
@@ -146,6 +148,11 @@ run_fuzz() {
             status=1
         fi
     done
+    if [[ $dry_run == true ]]; then
+        remove_fuzz_installs
+        printf 'Check fuzz/artifacts/ for files; print RESULT: OK only when all targets pass and no files remain.\n'
+        return
+    fi
     if [[ -d "$repo_root/fuzz/artifacts" ]]; then
         local artifacts
         artifacts=$(find "$repo_root/fuzz/artifacts" -type f -print)
@@ -162,7 +169,6 @@ run_mutants() {
     check_tools
     local shard code category count
     local counts=()
-    local overall_status=0
     for shard in "${shards[@]}"; do
         code=0
         cargo_command mutants --output "$repo_root" --shard "$shard/8" --timeout 300 || code=$?
@@ -172,10 +178,7 @@ run_mutants() {
         fi
         # Codes 2 and 3 report findings from a completed run. Other failures stop the run.
         case "$code" in
-            0) ;;
-            2|3)
-                overall_status=1
-                ;;
+            0|2|3) ;;
             *) printf 'Mutation shard %s/8 exited %s.\n' "$shard" "$code"; return 1 ;;
         esac
         counts=()
@@ -189,34 +192,37 @@ run_mutants() {
     done
     if [[ $dry_run == false ]]; then
         printf 'RESULT: DONE\n'
-        return "$overall_status"
     fi
 }
 
 run_logged() {
     local check=$1
-    local log stamp
+    local log stamp log_status
     stamp="$(date -u +%Y-%m-%dT%H-%M-%S)"
     log="$repo_root/.jac/runs/liblinear-heavy-x3-$stamp/$check-$$.log"
     printf 'Log: %s\n' "$log"
     if [[ $dry_run == true ]]; then
         "run_$check"
-    else
-        mkdir -p -- "$(dirname -- "$log")"
-        (
-            trap 'printf "RESULT: FAIL\n"' ERR
-            "run_$check"
-        ) 2>&1 | tee "$log"
+        return 0
     fi
+    mkdir -p -- "$(dirname -- "$log")"
+    set +e
+    "run_$check" > >(tee "$log") 2>&1
+    log_status=$?
+    set -e
+    if [[ $log_status -ne 0 ]]; then
+        printf 'RESULT: FAIL\n'
+    fi
+    return "$log_status"
 }
 
 case "$mode" in
     fuzz|mutants) run_logged "$mode" ;;
     all)
-        run_logged fuzz
-        fuzz_status=$?
-        run_logged mutants
-        mutants_status=$?
+        fuzz_status=0
+        mutants_status=0
+        run_logged fuzz || fuzz_status=$?
+        run_logged mutants || mutants_status=$?
         if [[ $fuzz_status -ne 0 || $mutants_status -ne 0 ]]; then
             exit 1
         fi
