@@ -88,11 +88,20 @@ check_tools() {
     done
 }
 
+# Track installations owned by this run.
+installed_toolchain=false
+installed_cargo_fuzz=false
+
 # Leave x3 with stable Rust and without cargo-fuzz after a fuzz run.
+# Removes only installations created by this run.
 remove_fuzz_installs() {
     local status=0
-    remove_one rustup toolchain uninstall "$FUZZ_TOOLCHAIN" || status=1
-    remove_one cargo uninstall cargo-fuzz || status=1
+    if [[ $installed_toolchain == true ]]; then
+        remove_one rustup toolchain uninstall "$FUZZ_TOOLCHAIN" || status=1
+    fi
+    if [[ $installed_cargo_fuzz == true ]]; then
+        remove_one cargo uninstall cargo-fuzz || status=1
+    fi
     return "$status"
 }
 
@@ -106,19 +115,33 @@ remove_one() {
     fi
 }
 
+# Cleanup handler registered on exit and signals.
+cleanup_on_exit() {
+    local exit_code=$?
+    if [[ $dry_run == false ]]; then
+        remove_fuzz_installs
+    fi
+    exit "$exit_code"
+}
+
+trap cleanup_on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 run_fuzz() {
     check_tools cargo-fuzz
     if [[ $dry_run == true ]]; then
         printf 'Check rustup toolchain list; install only if %s is missing:\n' "$FUZZ_TOOLCHAIN"
         run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
-    elif ! rustup toolchain list | awk -v wanted="$FUZZ_TOOLCHAIN" '
+        return
+    fi
+    # Install toolchain only if missing; track ownership.
+    if ! rustup toolchain list | awk -v wanted="$FUZZ_TOOLCHAIN" '
         $1 == wanted || index($1, wanted "-") == 1 {found = 1}
         END {exit !found}
     '; then
-        run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal || {
-            remove_fuzz_installs
-            return 1
-        }
+        run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+        installed_toolchain=true
     fi
     local target status=0 code
     for target in read_problem train predict; do
@@ -131,10 +154,6 @@ run_fuzz() {
         fi
     done
     remove_fuzz_installs
-    if [[ $dry_run == true ]]; then
-        printf 'Check fuzz/artifacts/ for files; print RESULT: OK only when all targets pass and no files remain.\n'
-        return
-    fi
     if [[ -d "$repo_root/fuzz/artifacts" ]]; then
         local artifacts
         artifacts=$(find "$repo_root/fuzz/artifacts" -type f -print)
@@ -151,29 +170,34 @@ run_mutants() {
     check_tools cargo-nextest cargo-mutants
     local shard code category count
     local counts=()
+    local overall_status=0
     for shard in "${shards[@]}"; do
         code=0
-        cargo_command mutants --shard "$shard/8" --timeout 300 || code=$?
+        cargo_command mutants --output "$repo_root" --shard "$shard/8" --timeout 300 || code=$?
         if [[ $dry_run == true ]]; then
             printf 'Read mutants.out/ for shard %s/8: caught, missed, unviable, timeout, and missed names.\n' "$shard"
             continue
         fi
         # Codes 2 and 3 report findings from a completed run. Other failures stop the run.
         case "$code" in
-            0|2|3) ;;
+            0) ;;
+            2|3)
+                overall_status=1
+                ;;
             *) printf 'Mutation shard %s/8 exited %s.\n' "$shard" "$code"; return 1 ;;
         esac
         counts=()
         for category in caught missed unviable timeout; do
-            count=$(wc -l < "$repo_root/mutants.out/$category.txt")
+            count=$(wc -l < "$repo_root/mutants.out/$category.txt" 2>/dev/null || printf '0')
             counts+=("$count")
         done
         printf 'Shard %s/8: caught=%s missed=%s unviable=%s timeout=%s\n' "$shard" "${counts[@]}"
         printf 'Missed mutants for shard %s/8:\n' "$shard"
-        cat "$repo_root/mutants.out/missed.txt"
+        cat "$repo_root/mutants.out/missed.txt" 2>/dev/null || printf '(none)\n'
     done
     if [[ $dry_run == false ]]; then
         printf 'RESULT: DONE\n'
+        return "$overall_status"
     fi
 }
 
@@ -196,5 +220,13 @@ run_logged() {
 
 case "$mode" in
     fuzz|mutants) run_logged "$mode" ;;
-    all) run_logged fuzz; run_logged mutants ;;
+    all)
+        run_logged fuzz
+        fuzz_status=$?
+        run_logged mutants
+        mutants_status=$?
+        if [[ $fuzz_status -ne 0 || $mutants_status -ne 0 ]]; then
+            exit 1
+        fi
+        ;;
 esac
