@@ -79,31 +79,32 @@ check_tools() {
             [[ $dry_run == true ]] || return 1
         fi
     done
-    for tool in "$@"; do
-        if command -v "$tool" >/dev/null 2>&1; then
-            printf 'Tool found: %s\n' "$tool"
-        else
-            cargo_command install --locked "$tool"
-        fi
-    done
 }
 
-# Track installations owned by this run.
+# Track installations owned by this run (fuzz nightly and cargo-fuzz only).
 installed_toolchain=false
 installed_cargo_fuzz=false
 
-# Leave x3 with stable Rust and without cargo-fuzz after a fuzz run.
+# Cleanup handler registered on exit and signals.
 # Removes only installations created by this run.
-remove_fuzz_installs() {
-    local status=0
-    if [[ $installed_toolchain == true ]]; then
-        remove_one rustup toolchain uninstall "$FUZZ_TOOLCHAIN" || status=1
+cleanup_on_exit() {
+    local exit_code=$?
+    if [[ $dry_run == false ]]; then
+        local status=0
+        if [[ $installed_toolchain == true ]]; then
+            remove_one rustup toolchain uninstall "$FUZZ_TOOLCHAIN" || status=1
+        fi
+        if [[ $installed_cargo_fuzz == true ]]; then
+            remove_one cargo uninstall cargo-fuzz || status=1
+        fi
+        # Preserve original exit/signal status.
+        exit "$exit_code"
     fi
-    if [[ $installed_cargo_fuzz == true ]]; then
-        remove_one cargo uninstall cargo-fuzz || status=1
-    fi
-    return "$status"
 }
+
+trap cleanup_on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 remove_one() {
     if [[ $dry_run == true ]]; then
@@ -115,21 +116,8 @@ remove_one() {
     fi
 }
 
-# Cleanup handler registered on exit and signals.
-cleanup_on_exit() {
-    local exit_code=$?
-    if [[ $dry_run == false ]]; then
-        remove_fuzz_installs
-    fi
-    exit "$exit_code"
-}
-
-trap cleanup_on_exit EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
 run_fuzz() {
-    check_tools cargo-fuzz
+    check_tools
     if [[ $dry_run == true ]]; then
         printf 'Check rustup toolchain list; install only if %s is missing:\n' "$FUZZ_TOOLCHAIN"
         run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
@@ -143,6 +131,11 @@ run_fuzz() {
         run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
         installed_toolchain=true
     fi
+    # Install cargo-fuzz only if missing; track ownership.
+    if ! command -v cargo-fuzz >/dev/null 2>&1; then
+        cargo_command install --locked cargo-fuzz
+        installed_cargo_fuzz=true
+    fi
     local target status=0 code
     for target in read_problem train predict; do
         if cargo_command +"$FUZZ_TOOLCHAIN" fuzz run "$target" -- -max_total_time="$seconds"; then
@@ -153,7 +146,6 @@ run_fuzz() {
             status=1
         fi
     done
-    remove_fuzz_installs
     if [[ -d "$repo_root/fuzz/artifacts" ]]; then
         local artifacts
         artifacts=$(find "$repo_root/fuzz/artifacts" -type f -print)
@@ -167,7 +159,7 @@ run_fuzz() {
 }
 
 run_mutants() {
-    check_tools cargo-nextest cargo-mutants
+    check_tools
     local shard code category count
     local counts=()
     local overall_status=0
