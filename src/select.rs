@@ -10,7 +10,10 @@
 //! # Ok::<(), liblinear::Error>(())
 //! ```
 
-use std::num::NonZeroUsize;
+use std::{
+    num::NonZeroUsize,
+    sync::{Mutex, PoisonError},
+};
 
 use crate::{
     Error, Feature, Model, Parameter, Problem, SolverType,
@@ -218,7 +221,7 @@ pub fn find_parameters(
 /// Do [`find_parameters`] on up to `threads` threads, with the same result bits.
 ///
 /// Solvers 0 and 2 share the folds of each step, so more threads than folds
-/// do not help. Solver 11 shares its 20 values of p.
+/// do not help. Solver 11 shares its values of p, at most 20.
 ///
 /// # Errors
 ///
@@ -490,33 +493,38 @@ fn search_c(
         ));
     }
     let mut targets = vec![0.0; problem.rows.len()];
-    let mut previous: Vec<Option<Vec<f64>>> = vec![None; folds.len()];
+    // One job uses each entry, so no thread waits for a lock.
+    let previous: Vec<Mutex<Option<Vec<f64>>>> = folds.iter().map(|_| Mutex::default()).collect();
     let mut unchanged = 0_u32;
     let mut steps = Vec::new();
     while c <= largest {
         let fits = in_order(threads, folds.len(), |i| {
-            let fold = folds.get(i).ok_or_else(|| Error::index(i, folds.len()))?;
+            let (Some(fold), Some(weights)) = (folds.get(i), previous.get(i)) else {
+                return Err(Error::index(i, folds.len()));
+            };
+            let mut weights = weights.lock().unwrap_or_else(PoisonError::into_inner);
             let trial = Parameter {
                 c,
-                init_sol: previous.get(i).cloned().flatten(),
+                init_sol: weights.take(),
                 ..parameter.clone()
             };
             // The primal solvers of the search do not draw random numbers.
             let model = fit(&fold.data(problem), &trial, &mut || 0)?;
             let predictions = fold.predict(&model)?;
-            Ok((model.weights, predictions))
-        })?;
-        let mut changed = false;
-        for ((fold, old), (weights, predictions)) in folds.iter().zip(&mut previous).zip(fits) {
-            fold.store(predictions, &mut targets)?;
-            if let Some(old) = old {
+            let changed = trial.init_sol.is_some_and(|old| {
                 let mut difference = 0.0;
-                for (new, old) in weights.iter().zip(old.iter()) {
+                for (new, old) in model.weights.iter().zip(&old) {
                     difference += (new - old) * (new - old);
                 }
-                changed |= difference.sqrt() > 1e-15;
-            }
-            *old = Some(weights);
+                difference.sqrt() > 1e-15
+            });
+            *weights = Some(model.weights);
+            Ok((predictions, changed))
+        })?;
+        let mut changed = false;
+        for (fold, (predictions, fold_changed)) in folds.iter().zip(fits) {
+            fold.store(predictions, &mut targets)?;
+            changed |= fold_changed;
         }
         steps.push(SearchStep {
             c,

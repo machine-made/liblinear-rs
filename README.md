@@ -88,7 +88,7 @@ assert_eq!(predicted, data.labels);
 
 `find_parameters_with_threads` does the same search on many threads and
 returns the same bits as the C search. Solvers 0 and 2 share the folds, and
-solver 11 shares its 20 values of p.
+solver 11 shares its values of p, at most 20.
 
 ### Commands
 
