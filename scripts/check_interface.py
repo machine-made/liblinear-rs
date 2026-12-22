@@ -13,6 +13,7 @@ import random
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -194,11 +195,16 @@ def main():
     with tempfile.TemporaryDirectory() as name:
         temporary = Path(name)
         builds = {"O0": ["-O0"], "O2": ["-O2"], "sanitizer": SANITIZE}
-        results = {}
-        for level, flags in builds.items():
-            make(temporary / level, temporary / f"work-{level}", flags)
-            results[level] = contents(temporary / level)
-            changed = differences(results["O0"], results[level])
+        with ThreadPoolExecutor() as pool:
+            jobs = [
+                pool.submit(make, temporary / level, temporary / f"work-{level}", flags)
+                for level, flags in builds.items()
+            ]
+            for job in jobs:
+                job.result()
+        results = {level: contents(temporary / level) for level in builds}
+        for level, files in results.items():
+            changed = differences(results["O0"], files)
             if changed:
                 sys.exit(f"The O0 and {level} builds differ: {', '.join(changed)}")
         if args.record:

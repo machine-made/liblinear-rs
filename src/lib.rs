@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #![forbid(unsafe_code)]
 
-//! Safe LIBLINEAR types, a case reader and all 12 LIBLINEAR solvers.
+//! LIBLINEAR in safe Rust: all 12 solvers, data and model files,
+//! probabilities, cross-validation and parameter search.
 //!
 //! # Contract
 //!
@@ -9,7 +10,7 @@
 //!
 //! ## Purpose
 //!
-//! The crate reads a case file and trains all 12 LIBLINEAR 2.50 solvers.
+//! The crate reads LIBSVM data and trains all 12 LIBLINEAR 2.50 solvers.
 //! `train` returns an owned model and does not change the input rows.
 //! `CONTRACT.md` holds the units, the shapes and the parameter errors.
 //!
@@ -17,7 +18,8 @@
 //!
 //! Feature indices start at 1 and increase in each row.
 //! Weights use feature order, then class order.
-//! Each train call starts the random stream at seed 1.
+//! Each train, cross-validation or search call starts the random stream at seed 1.
+//! Model files have the bytes of the C files.
 //! Sums keep the C operation order and do not use a fused multiply-add.
 //! Saved reference cases match by bits.
 //!
@@ -78,28 +80,36 @@
 //! ```
 
 pub(crate) mod blas;
+#[doc(hidden)]
+pub mod cli;
 mod dual_l1l2_svc;
 mod dual_lr;
 mod dual_svr;
 pub mod error;
+mod format;
 mod l1r_l2_svc;
 mod l1r_lr;
 mod l2r_l2_svc;
 mod l2r_l2_svr;
 mod l2r_lr;
+pub mod libsvm;
 mod mcsvm_cs;
 pub mod model;
+mod model_file;
 mod oneclass_svm;
 pub mod params;
 pub mod problem;
 pub(crate) mod rand;
+pub mod select;
 pub mod train;
 mod tron;
 
 pub use error::Error;
+pub use libsvm::{parse_libsvm, read_libsvm};
 pub use model::Model;
 pub use params::{Parameter, SolverType};
 pub use problem::{Feature, Problem, read_problem};
+pub use select::{ParameterSearch, SearchPath, SearchStep, cross_validation, find_parameters};
 pub use train::train;
 
 #[cfg(test)]
@@ -283,3 +293,8 @@ mod solver21_checks;
 )]
 #[path = "../tests/solver56.rs"]
 mod solver56_checks;
+
+// The README examples run with the documentation tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;

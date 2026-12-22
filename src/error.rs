@@ -41,6 +41,30 @@ pub enum Error {
     /// ```
     #[error("Cannot read the case file. Check the file and read access. ({0})")]
     Io(#[from] io::Error),
+    /// A data or model file could not be read or written.
+    ///
+    /// ```
+    /// let error = liblinear::Model::load("no/such/file").unwrap_err();
+    /// assert!(matches!(error, liblinear::Error::File { .. }));
+    /// ```
+    #[error("Cannot {action}. Check the path and the access rights. ({source})")]
+    File {
+        /// The failed step.
+        ///
+        /// ```
+        /// let error = liblinear::read_libsvm("no/such/file", -1.0).unwrap_err();
+        /// assert!(error.to_string().starts_with("Cannot read the data file."));
+        /// ```
+        action: &'static str,
+        /// The cause from the operating system.
+        ///
+        /// ```
+        /// use std::error::Error;
+        /// let error = liblinear::Model::load("no/such/file").unwrap_err();
+        /// assert!(error.source().is_some());
+        /// ```
+        source: io::Error,
+    },
     /// This solver number does not exist.
     ///
     /// ```
@@ -155,6 +179,13 @@ pub enum Error {
         /// ```
         count: usize,
     },
+    /// The model does not give probabilities. Only solvers 0, 6 and 7 do.
+    ///
+    /// ```
+    /// assert!(liblinear::Error::NoProbability.to_string().contains("0, 6 or 7"));
+    /// ```
+    #[error("This model has no probabilities. Train with logistic regression: solver 0, 6 or 7.")]
+    NoProbability,
     /// A one-class model has no rho.
     ///
     /// ```

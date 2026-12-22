@@ -31,7 +31,7 @@
 //! ```
 
 use crate::{
-    Error, Model, Parameter, Problem, SolverType,
+    Error, Feature, Model, Parameter, Problem, SolverType,
     blas::ddot,
     dual_l1l2_svc, dual_lr, dual_svr, l1r_l2_svc, l1r_lr,
     l2r_l2_svc::Objective,
@@ -219,7 +219,37 @@ pub(crate) fn train_with_svr_threshold(
     )
 }
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // Keep the dispatch together.
+/// Checked training rows. Cross-validation borrows rows here without a copy.
+pub(crate) struct Data<'a> {
+    pub(crate) nr_feature: usize,
+    pub(crate) bias: f64,
+    pub(crate) labels: &'a [f64],
+    pub(crate) rows: &'a [&'a [Feature]],
+}
+
+/// Train on checked rows and continue the caller's random stream.
+/// The model has no decision values and no predictions.
+///
+/// # Errors
+/// Returns an error when an array size does not fit the model.
+pub(crate) fn fit(
+    data: &Data<'_>,
+    parameter: &Parameter,
+    random: &mut dyn FnMut() -> u32,
+) -> Result<Model, Error> {
+    fit_core(
+        data,
+        parameter,
+        ddot,
+        random,
+        f64::ln,
+        false,
+        mcsvm_cs::sort,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // The parity checks change one hook each.
 fn train_core(
     problem: &Problem,
     parameter: &Parameter,
@@ -231,10 +261,50 @@ fn train_core(
     svr_mutated: bool,
 ) -> Result<Model, Error> {
     validate(problem, parameter)?;
+    let rows: Vec<_> = problem.rows.iter().map(Vec::as_slice).collect();
+    let model = fit_core(
+        &whole(problem, &rows),
+        parameter,
+        dot,
+        random,
+        logarithm,
+        mutated,
+        sorter,
+        svr_mutated,
+    )?;
+    score_training_rows(model, problem)
+}
+
+fn whole<'a>(problem: &'a Problem, rows: &'a [&'a [Feature]]) -> Data<'a> {
+    Data {
+        nr_feature: problem.nr_feature,
+        bias: problem.bias,
+        labels: &problem.labels,
+        rows,
+    }
+}
+
+fn score_training_rows(mut model: Model, problem: &Problem) -> Result<Model, Error> {
+    model.decision_values = model.decision_values(problem)?;
+    model.predictions = model.predict(problem)?;
+    Ok(model)
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // Keep the dispatch together.
+fn fit_core(
+    problem: &Data<'_>,
+    parameter: &Parameter,
+    dot: Dot,
+    random: &mut dyn FnMut() -> u32,
+    logarithm: fn(f64) -> f64,
+    mutated: bool,
+    sorter: fn(&mut [f64]),
+    svr_mutated: bool,
+) -> Result<Model, Error> {
     if parameter.solver_type == SolverType::OneclassSvm {
         return train_oneclass(problem, parameter, random, false);
     }
-    if is_regression(parameter.solver_type) {
+    if parameter.solver_type.is_regression() {
         return train_regression(problem, parameter, dot, random, svr_mutated);
     }
     let (labels, groups) = group_classes(problem)?;
@@ -275,7 +345,7 @@ fn train_core(
                 .rows
                 .get(i)
                 .ok_or_else(|| Error::index(i, problem.rows.len()))?;
-            rows.push(row.as_slice());
+            rows.push(*row);
         }
     }
     let mut weights = vec![0.0; size];
@@ -401,7 +471,7 @@ fn train_core(
             }
         }
     }
-    let mut model = Model {
+    let model = Model {
         parameter: parameter.clone(),
         nr_class,
         nr_feature: problem.nr_feature,
@@ -412,8 +482,6 @@ fn train_core(
         decision_values: Vec::new(),
         predictions: Vec::new(),
     };
-    model.decision_values = model.decision_values(problem)?;
-    model.predictions = model.predict(problem)?;
     Ok(model)
 }
 
@@ -433,19 +501,21 @@ pub(crate) fn train_with_oneclass_rho(
     }
     validate(problem, parameter)?;
     let mut stream = GlibcRand::new(1)?;
-    train_oneclass(problem, parameter, &mut || stream.next_u31(), mutated)
+    let rows: Vec<_> = problem.rows.iter().map(Vec::as_slice).collect();
+    let data = whole(problem, &rows);
+    let model = train_oneclass(&data, parameter, &mut || stream.next_u31(), mutated)?;
+    score_training_rows(model, problem)
 }
 
 fn train_oneclass(
-    problem: &Problem,
+    problem: &Data<'_>,
     parameter: &Parameter,
     random: &mut dyn FnMut() -> u32,
     mutated: bool,
 ) -> Result<Model, Error> {
     let mut weights = vec![0.0; problem.nr_feature];
-    let rows: Vec<_> = problem.rows.iter().map(Vec::as_slice).collect();
-    let rho = oneclass_svm::solve(&rows, parameter, &mut weights, random, mutated)?;
-    let mut model = Model {
+    let rho = oneclass_svm::solve(problem.rows, parameter, &mut weights, random, mutated)?;
+    let model = Model {
         parameter: parameter.clone(),
         nr_class: 2,
         nr_feature: problem.nr_feature,
@@ -456,20 +526,11 @@ fn train_oneclass(
         decision_values: Vec::new(),
         predictions: Vec::new(),
     };
-    model.decision_values = model.decision_values(problem)?;
-    model.predictions = model.predict(problem)?;
     Ok(model)
 }
 
-fn is_regression(solver: SolverType) -> bool {
-    matches!(
-        solver,
-        SolverType::L2rL2lossSvr | SolverType::L2rL2lossSvrDual | SolverType::L2rL1lossSvrDual
-    )
-}
-
 fn train_regression(
-    problem: &Problem,
+    problem: &Data<'_>,
     parameter: &Parameter,
     dot: Dot,
     random: &mut dyn FnMut() -> u32,
@@ -486,14 +547,14 @@ fn train_regression(
         }
         weights.copy_from_slice(initial);
     }
-    let rows: Vec<_> = problem.rows.iter().map(Vec::as_slice).collect();
+    let rows = problem.rows;
     let primal = parameter.solver_type == SolverType::L2rL2lossSvr;
     let iterations = if primal {
         0
     } else {
         dual_svr::solve(
-            &rows,
-            &problem.labels,
+            rows,
+            problem.labels,
             parameter,
             &mut weights,
             random,
@@ -508,15 +569,15 @@ fn train_regression(
             parameter.eps * 0.001
         };
         let mut objective = l2r_l2_svr::Objective::new(
-            &rows,
-            &problem.labels,
+            rows,
+            problem.labels,
             &c,
             parameter.regularize_bias,
             parameter.p,
         )?;
         newton(&mut objective, &mut weights, tolerance, dot)?;
     }
-    let mut model = Model {
+    let model = Model {
         parameter: parameter.clone(),
         nr_class: 2,
         nr_feature: problem.nr_feature,
@@ -527,13 +588,11 @@ fn train_regression(
         decision_values: Vec::new(),
         predictions: Vec::new(),
     };
-    model.decision_values = model.decision_values(problem)?;
-    model.predictions = model.predict(problem)?;
     Ok(model)
 }
 
 #[allow(clippy::cast_possible_truncation)] // Validation requires exact i32 labels.
-fn group_classes(problem: &Problem) -> Result<(Vec<i32>, Vec<Vec<usize>>), Error> {
+fn group_classes(problem: &Data<'_>) -> Result<(Vec<i32>, Vec<Vec<usize>>), Error> {
     let mut labels = Vec::new();
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for (i, &value) in problem.labels.iter().enumerate() {
@@ -557,7 +616,7 @@ fn group_classes(problem: &Problem) -> Result<(Vec<i32>, Vec<Vec<usize>>), Error
 }
 
 #[allow(clippy::too_many_lines)] // Keep the input checks in source order.
-fn validate(problem: &Problem, parameter: &Parameter) -> Result<(), Error> {
+pub(crate) fn validate(problem: &Problem, parameter: &Parameter) -> Result<(), Error> {
     if !parameter.eps.is_finite() || parameter.eps <= 0.0 {
         return Err(Error::input(
             0,
@@ -646,7 +705,7 @@ fn validate(problem: &Problem, parameter: &Parameter) -> Result<(), Error> {
             "Set each label or target to a finite number.",
         ));
     }
-    if !is_regression(parameter.solver_type)
+    if !parameter.solver_type.is_regression()
         && parameter.solver_type != SolverType::OneclassSvm
         && problem
             .labels

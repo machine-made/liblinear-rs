@@ -27,7 +27,7 @@
 //! # Ok::<(), liblinear::Error>(())
 //! ```
 
-use crate::{Error, Parameter, Problem, SolverType};
+use crate::{Error, Feature, Parameter, Problem, SolverType};
 
 /// A fitted model and its outputs for the input rows.
 ///
@@ -202,15 +202,28 @@ impl Model {
     /// # Ok::<(), liblinear::Error>(())
     /// ```
     pub fn decision_values(&self, problem: &Problem) -> Result<Vec<Vec<f64>>, Error> {
+        self.scores(problem.rows.iter().map(Vec::as_slice))
+    }
+
+    /// Return the number of score columns. Two classes share one column,
+    /// except for solver 4.
+    pub(crate) fn columns(&self) -> usize {
+        if self.nr_class == 2 && self.parameter.solver_type != SolverType::McsvmCs {
+            1
+        } else {
+            self.nr_class
+        }
+    }
+
+    fn scores<'a>(
+        &self,
+        rows: impl ExactSizeIterator<Item = &'a [Feature]>,
+    ) -> Result<Vec<Vec<f64>>, Error> {
         let n = self
             .nr_feature
             .checked_add(usize::from(self.bias >= 0.0))
             .ok_or_else(Error::overflow)?;
-        let columns = if self.nr_class == 2 && self.parameter.solver_type != SolverType::McsvmCs {
-            1
-        } else {
-            self.nr_class
-        };
+        let columns = self.columns();
         let rho = if self.parameter.solver_type == SolverType::OneclassSvm {
             Some(self.rho.ok_or(Error::MissingRho)?)
         } else {
@@ -222,8 +235,8 @@ impl Model {
             .weights
             .get(..width)
             .ok_or_else(|| Error::range(width, self.weights.len()))?;
-        let mut result = Vec::with_capacity(problem.rows.len());
-        for row in &problem.rows {
+        let mut result = Vec::with_capacity(rows.len());
+        for row in rows {
             let mut values = vec![0.0; columns];
             if columns != 0 {
                 for feature in row {
@@ -293,19 +306,23 @@ impl Model {
     /// assert_eq!(model.predict(&problem)?.len(), 1);
     /// # Ok::<(), liblinear::Error>(())
     /// ```
+    pub fn predict(&self, problem: &Problem) -> Result<Vec<f64>, Error> {
+        self.predict_rows(problem.rows.iter().map(Vec::as_slice))
+    }
+
     #[expect(
         clippy::bool_to_int_with_if,
         reason = "The C branch also selects class 1 for NaN"
     )]
-    pub fn predict(&self, problem: &Problem) -> Result<Vec<f64>, Error> {
-        if matches!(
-            self.parameter.solver_type,
-            SolverType::L2rL2lossSvr | SolverType::L2rL2lossSvrDual | SolverType::L2rL1lossSvrDual
-        ) {
-            return column_zero(&self.decision_values(problem)?);
+    pub(crate) fn predict_rows<'a>(
+        &self,
+        rows: impl ExactSizeIterator<Item = &'a [Feature]>,
+    ) -> Result<Vec<f64>, Error> {
+        let scores = self.scores(rows)?;
+        if self.parameter.solver_type.is_regression() {
+            return column_zero(&scores);
         }
         if self.parameter.solver_type == SolverType::OneclassSvm {
-            let scores = self.decision_values(problem)?;
             let mut predictions = Vec::with_capacity(scores.len());
             for values in &scores {
                 let score = first_score(values)?;
@@ -314,7 +331,6 @@ impl Model {
             return Ok(predictions);
         }
         let labels = self.labels.as_ref().ok_or(Error::MissingLabels)?;
-        let scores = self.decision_values(problem)?;
         let mut predictions = Vec::with_capacity(scores.len());
         for values in &scores {
             let class = if self.nr_class == 2 {
@@ -342,6 +358,119 @@ impl Model {
             predictions.push(f64::from(label));
         }
         Ok(predictions)
+    }
+
+    /// Return one probability per class for each input row.
+    ///
+    /// Classes follow the order of `labels`. Each row adds up to 1.
+    /// Only the logistic regression solvers 0, 6 and 7 give probabilities.
+    /// With more than two classes, the values are the scaled one-class-against-rest
+    /// probabilities, as in C `predict_probability`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a model of another solver.
+    /// Returns the same row errors as [`Model::decision_values`].
+    ///
+    /// ```
+    /// use liblinear::{Parameter, SolverType, parse_libsvm, train};
+    /// let data = parse_libsvm("+1 1:1\n-1 1:-1\n", -1.0)?;
+    /// let model = train(&data, &Parameter::new(SolverType::L2rLr))?;
+    /// let probabilities = model.predict_probability(&data)?;
+    /// assert!(probabilities[0][0] > 0.5);
+    /// assert!((probabilities[0][0] + probabilities[0][1] - 1.0).abs() < 1e-15);
+    /// # Ok::<(), liblinear::Error>(())
+    /// ```
+    pub fn predict_probability(&self, problem: &Problem) -> Result<Vec<Vec<f64>>, Error> {
+        if !self.parameter.solver_type.has_probability() {
+            return Err(Error::NoProbability);
+        }
+        let mut result = self.decision_values(problem)?;
+        for values in &mut result {
+            for value in values.iter_mut() {
+                *value = 1.0 / (1.0 + (-*value).exp());
+            }
+            if self.nr_class == 2 {
+                let first = first_score(values)?;
+                values.push(1.0 - first);
+            } else {
+                let mut sum = 0.0;
+                for &value in values.iter() {
+                    sum += value;
+                }
+                for value in values {
+                    *value /= sum;
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    /// Return the weight of one feature in the score of one class.
+    ///
+    /// `feature` starts at 1. `class` is a position in `labels`.
+    /// The second class of a two-class model has the weights of the first
+    /// class with the other sign. Regression and one-class models have one
+    /// set of weights, for each `class`.
+    /// Returns `None` for a feature or a class that the model does not have.
+    ///
+    /// ```
+    /// use liblinear::{Parameter, SolverType, parse_libsvm, train};
+    /// let data = parse_libsvm("+1 1:1\n-1 1:-1\n", -1.0)?;
+    /// let model = train(&data, &Parameter::new(SolverType::L2rLr))?;
+    /// assert_eq!(model.coefficient(1, 0), Some(model.weights[0]));
+    /// assert_eq!(model.coefficient(1, 1), Some(-model.weights[0]));
+    /// assert_eq!(model.coefficient(2, 0), None);
+    /// # Ok::<(), liblinear::Error>(())
+    /// ```
+    #[must_use]
+    pub fn coefficient(&self, feature: usize, class: usize) -> Option<f64> {
+        if feature > self.nr_feature {
+            return None;
+        }
+        self.weight(feature.checked_sub(1)?, class)
+    }
+
+    /// Return the constant part of the score of one class.
+    ///
+    /// This is the bias times its weight, or zero without a bias.
+    /// Returns `None` for a one-class model, which has `rho` instead, and for
+    /// a class that the model does not have.
+    ///
+    /// ```
+    /// use liblinear::{Parameter, SolverType, parse_libsvm, train};
+    /// let data = parse_libsvm("+1 1:1\n-1 1:-1\n", -1.0)?;
+    /// let model = train(&data, &Parameter::new(SolverType::L2rLr))?;
+    /// assert_eq!(model.intercept(0), Some(0.0));
+    /// # Ok::<(), liblinear::Error>(())
+    /// ```
+    #[must_use]
+    pub fn intercept(&self, class: usize) -> Option<f64> {
+        let solver = self.parameter.solver_type;
+        if solver == SolverType::OneclassSvm || !solver.is_regression() && class >= self.nr_class {
+            return None;
+        }
+        if self.bias > 0.0 {
+            return Some(self.bias * self.weight(self.nr_feature, class)?);
+        }
+        Some(0.0)
+    }
+
+    fn weight(&self, index: usize, class: usize) -> Option<f64> {
+        let solver = self.parameter.solver_type;
+        if solver.is_regression() || solver == SolverType::OneclassSvm {
+            return self.weights.get(index).copied();
+        }
+        if class >= self.nr_class {
+            return None;
+        }
+        let columns = self.columns();
+        if columns == 1 {
+            let value = self.weights.get(index).copied()?;
+            return Some(if class == 0 { value } else { -value });
+        }
+        let start = index.checked_mul(columns)?;
+        self.weights.get(start.checked_add(class)?).copied()
     }
 }
 

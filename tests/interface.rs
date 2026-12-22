@@ -1,0 +1,539 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//! Compare the calls around training with the saved C results.
+//!
+//! `reference/interface` holds the C output. `scripts/check_interface.py`
+//! makes it again from the unchanged source.
+#![expect(
+    clippy::indexing_slicing,
+    reason = "Tests read known JSON fields and saved rows"
+)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "Tests read known files and saved results"
+)]
+
+use liblinear::{
+    Error, Feature, Model, Parameter, ParameterSearch, Problem, SolverType, cross_validation,
+    find_parameters, parse_libsvm, read_libsvm, read_problem, train,
+};
+use proptest::prelude::*;
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+fn saved(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("reference/interface")
+        .join(name)
+}
+
+fn json(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+fn bits(values: impl IntoIterator<Item = f64>) -> Vec<u64> {
+    values.into_iter().map(f64::to_bits).collect()
+}
+
+fn saved_bits(value: &Value) -> Vec<u64> {
+    bits(
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap()),
+    )
+}
+
+/// One case and solver with the C results for it.
+struct Run {
+    name: String,
+    problem: Problem,
+    parameter: Parameter,
+    expected: Value,
+}
+
+fn runs() -> Vec<Run> {
+    let mut result = Vec::new();
+    for entry in fs::read_dir(saved("corpus")).unwrap() {
+        let path = entry.unwrap().path();
+        let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        let problem = read_problem(&path).unwrap();
+        let expected = json(&saved(&format!("{stem}.json")));
+        let expected = expected["runs"].as_array().unwrap();
+        assert_eq!(expected.len(), problem.solvers.len(), "{stem}");
+        for (&solver_type, expected) in problem.solvers.iter().zip(expected) {
+            assert_eq!(expected["solver"], solver_type as i32, "{stem}");
+            result.push(Run {
+                name: format!("{stem} solver {}", solver_type as i32),
+                problem: problem.clone(),
+                parameter: Parameter {
+                    solver_type,
+                    ..problem.parameter.clone()
+                },
+                expected: expected.clone(),
+            });
+        }
+    }
+    assert_eq!(result.len(), 50);
+    let solvers: BTreeSet<_> = result
+        .iter()
+        .map(|run| run.parameter.solver_type as i32)
+        .collect();
+    assert_eq!(solvers.len(), 12);
+    result
+}
+
+#[test]
+fn model_files_have_the_bytes_of_c() {
+    for run in runs() {
+        let model = train(&run.problem, &run.parameter).unwrap();
+        let expected = run.expected["model"].as_str().unwrap();
+        assert_eq!(model.to_text().unwrap(), expected, "{}", run.name);
+        let loaded = Model::from_text(expected).unwrap();
+        assert_eq!(
+            bits(loaded.weights.iter().copied()),
+            bits(model.weights.iter().copied()),
+            "{}",
+            run.name
+        );
+        assert_eq!(loaded.to_text().unwrap(), expected, "{}", run.name);
+        assert_eq!(
+            loaded.predict(&run.problem).unwrap(),
+            model.predictions,
+            "{}",
+            run.name
+        );
+    }
+}
+
+#[test]
+fn probabilities_and_weight_access_match_c() {
+    for run in runs() {
+        let model = train(&run.problem, &run.parameter).unwrap();
+        let probabilities = model.predict_probability(&run.problem);
+        if run.expected["probabilities"].is_null() {
+            assert!(
+                matches!(probabilities, Err(Error::NoProbability)),
+                "{}",
+                run.name
+            );
+        } else {
+            assert_eq!(
+                bits(probabilities.unwrap().into_iter().flatten()),
+                saved_bits(&run.expected["probabilities"]),
+                "{}",
+                run.name
+            );
+        }
+        // C returns zero where the Rust call returns None.
+        let mut coefficients = Vec::new();
+        for feature in 0..=run.problem.nr_feature + 1 {
+            for class in 0..model.nr_class {
+                let value = model.coefficient(feature, class);
+                assert_eq!(
+                    value.is_some(),
+                    (1..=run.problem.nr_feature).contains(&feature)
+                );
+                coefficients.push(value.unwrap_or(0.0));
+            }
+        }
+        assert_eq!(
+            bits(coefficients),
+            saved_bits(&run.expected["coefficients"]),
+            "{}",
+            run.name
+        );
+        let intercepts = (0..model.nr_class).filter_map(|class| model.intercept(class));
+        assert_eq!(
+            bits(intercepts),
+            saved_bits(&run.expected["intercepts"]),
+            "{}",
+            run.name
+        );
+    }
+}
+
+#[test]
+fn cross_validation_matches_c() {
+    for run in runs() {
+        for expected in run.expected["cross_validation"].as_array().unwrap() {
+            let folds = usize::try_from(expected["folds"].as_u64().unwrap()).unwrap();
+            let targets = cross_validation(&run.problem, &run.parameter, folds).unwrap();
+            assert_eq!(
+                bits(targets),
+                saved_bits(&expected["targets"]),
+                "{} with {folds} folds",
+                run.name
+            );
+        }
+    }
+}
+
+fn compare_search(best: &ParameterSearch, expected: &Value, name: &str) {
+    let number = |key: &str| expected[key].as_f64().unwrap();
+    assert_eq!(best.c.to_bits(), number("C").to_bits(), "{name}");
+    assert_eq!(
+        best.p.unwrap_or(-1.0).to_bits(),
+        number("p").to_bits(),
+        "{name}"
+    );
+    assert_eq!(best.score.to_bits(), number("score").to_bits(), "{name}");
+    // The C trace has one line per step, and one warning per path at the limit.
+    let trace = expected["trace"].as_str().unwrap();
+    let warnings = trace.lines().filter(|line| line.starts_with("WARNING"));
+    let limits = best.paths.iter().filter(|path| path.reached_largest_c);
+    assert_eq!(limits.count(), warnings.count(), "{name}");
+    let steps: usize = best.paths.iter().map(|path| path.steps.len()).sum();
+    let lines = trace.lines().filter(|line| line.starts_with("log2c="));
+    assert_eq!(steps, lines.count(), "{name}");
+}
+
+#[test]
+fn parameter_search_matches_c() {
+    let mut count = 0;
+    for run in runs() {
+        for expected in run.expected["search"].as_array().unwrap() {
+            let start = |key: &str| expected[key].as_f64().filter(|value| *value > 0.0);
+            let best = find_parameters(
+                &run.problem,
+                &run.parameter,
+                5,
+                start("start_C"),
+                start("start_p"),
+            )
+            .unwrap();
+            compare_search(&best, expected, &run.name);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 29);
+}
+
+fn folder(name: &str) -> PathBuf {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn command(program: &str, folder: &Path, arguments: &[&str]) -> Output {
+    Command::new(program)
+        .args(arguments)
+        .current_dir(folder)
+        .output()
+        .unwrap()
+}
+
+const TRAIN: &str = env!("CARGO_BIN_EXE_liblinear-train");
+const PREDICT: &str = env!("CARGO_BIN_EXE_liblinear-predict");
+
+fn data_file(name: &str, folder: &Path) {
+    let text = if name == "heart_scale" {
+        fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/liblinear/heart_scale"),
+        )
+        .unwrap()
+    } else {
+        let case = fs::read_to_string(saved("corpus").join(name)).unwrap();
+        case.split_once("\ndata\n").unwrap().1.to_owned()
+    };
+    fs::write(folder.join(name), text).unwrap();
+}
+
+#[test]
+fn commands_write_the_output_of_c() {
+    let entries = json(&saved("commands.json"));
+    let entries = entries.as_array().unwrap();
+    assert_eq!(entries.len(), 18);
+    for (i, entry) in entries.iter().enumerate() {
+        let folder = folder(&format!("command-{i}"));
+        let data = entry["data"].as_str().unwrap();
+        data_file(data, &folder);
+        let words = |key: &str| -> Vec<&str> {
+            entry[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|word| word.as_str().unwrap())
+                .collect()
+        };
+        let mut arguments = words("train");
+        arguments.extend([data, "model"]);
+        let fit = command(TRAIN, &folder, &arguments);
+        assert!(fit.status.success(), "{arguments:?}");
+        assert_eq!(
+            String::from_utf8(fit.stdout).unwrap(),
+            entry["train_output"],
+            "{arguments:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(folder.join("model")).ok().as_deref(),
+            entry["model"].as_str(),
+            "{arguments:?}"
+        );
+        if entry["predict"].is_null() {
+            continue;
+        }
+        let mut arguments = words("predict");
+        arguments.extend([data, "model", "output"]);
+        let score = command(PREDICT, &folder, &arguments);
+        assert!(score.status.success(), "{arguments:?}");
+        assert_eq!(
+            String::from_utf8(score.stdout).unwrap(),
+            entry["predict_output"]
+        );
+        assert_eq!(
+            fs::read_to_string(folder.join("output")).unwrap(),
+            entry["output"]
+        );
+    }
+}
+
+#[test]
+fn commands_report_errors_and_json() {
+    let folder = folder("command-errors");
+    data_file("heart_scale", &folder);
+    data_file("targets.txt", &folder);
+    let text = |output: &[u8]| String::from_utf8(output.to_vec()).unwrap();
+    for (program, arguments, message) in [
+        (TRAIN, &["-x", "heart_scale"][..], "unknown option: -x"),
+        (TRAIN, &["-s"], "Set a number after -s."),
+        (
+            TRAIN,
+            &["-s", "8", "heart_scale"],
+            "solver 8 does not exist.",
+        ),
+        (TRAIN, &["-c", "0", "heart_scale"], "C <= 0"),
+        (TRAIN, &["-v", "1", "heart_scale"], "Set -v to 2 or more."),
+        (
+            TRAIN,
+            &["-C", "-s", "3", "heart_scale"],
+            "Use solver 0, 2 or 11",
+        ),
+        (TRAIN, &["none"], "Cannot read the data file."),
+        (TRAIN, &[], "Name one training file"),
+        (
+            PREDICT,
+            &["heart_scale", "none", "out"],
+            "Cannot read the model file.",
+        ),
+        (PREDICT, &["-b", "2", "a", "b", "c"], "Set -b to 0 or 1."),
+        (PREDICT, &["a", "b"], "Name the test file"),
+    ] {
+        let output = command(program, &folder, arguments);
+        assert_eq!(output.status.code(), Some(1), "{arguments:?}");
+        assert!(output.stdout.is_empty(), "{arguments:?}");
+        let error = text(&output.stderr);
+        assert!(
+            error.starts_with(&format!("ERROR: {message}")),
+            "{arguments:?}: {error}"
+        );
+    }
+    for program in [TRAIN, PREDICT] {
+        assert!(text(&command(program, &folder, &["--help"]).stdout).starts_with("Usage: "));
+        let version = text(&command(program, &folder, &["--version"]).stdout);
+        assert!(version.trim_end().ends_with(env!("CARGO_PKG_VERSION")));
+    }
+
+    let line = |program, arguments: &[&str]| -> Value {
+        let output = command(program, &folder, arguments);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    // The default model name is the data name with .model at the end.
+    let fit = line(TRAIN, &["--json", "-w9", "2", "heart_scale"]);
+    assert_eq!(fit["model"], "heart_scale.model");
+    assert_eq!(fit["solver"], "L2R_L2LOSS_SVC_DUAL");
+    let warning = command(TRAIN, &folder, &["-w9", "2", "heart_scale"]);
+    assert!(text(&warning.stderr).contains("class label 9 specified in weight is not found"));
+    let score = line(
+        PREDICT,
+        &["--json", "heart_scale", "heart_scale.model", "out"],
+    );
+    assert_eq!(
+        (&score["correct"], &score["rows"]),
+        (&228.into(), &270.into())
+    );
+    let folds = line(TRAIN, &["--json", "-v", "5", "heart_scale"]);
+    assert!(folds["accuracy"].as_f64().unwrap() > 0.8);
+    let folds = line(TRAIN, &["--json", "-s", "11", "-v", "5", "targets.txt"]);
+    assert!(folds["squared_correlation"].as_f64().unwrap() > 0.9);
+    let best = line(TRAIN, &["--json", "-C", "-s", "0", "heart_scale"]);
+    assert!(best["p"].is_null() && best["accuracy"].as_f64().unwrap() > 0.8);
+}
+
+#[test]
+fn the_reader_agrees_with_the_case_reader() {
+    for run in runs() {
+        let path = saved("corpus").join(format!("{}.txt", run.name.split_once(' ').unwrap().0));
+        let text = fs::read_to_string(path).unwrap();
+        let rows = text.split_once("\ndata\n").unwrap().1;
+        let problem = parse_libsvm(rows, run.problem.bias).unwrap();
+        assert_eq!(problem.labels, run.problem.labels);
+        // Only a case header can give more features than the rows use.
+        if problem.nr_feature == run.problem.nr_feature {
+            assert_eq!(problem.rows, run.problem.rows);
+        } else {
+            assert_eq!(run.name.split_once(' ').unwrap().0, "pair_labels");
+        }
+    }
+}
+
+#[test]
+fn the_reader_names_the_wrong_line() {
+    for (text, line, message) in [
+        ("1 1:1\n\n-1 1:2\n", 2, "Remove the empty line."),
+        ("x 1:1\n", 1, "Set the row label"),
+        ("nan 1:1\n", 1, "Set the row label"),
+        ("1 1:1\n1 0:1\n", 2, "Use feature indices"),
+        ("1 2:1 2:1\n", 1, "Use feature indices"),
+        ("1 3:1 2:1\n", 1, "Use feature indices"),
+        ("1 2147483647:1\n", 1, "Use feature indices"),
+        ("1 -1:1\n", 1, "Replace the value"),
+        ("1 1\n", 1, "Write each feature as index:value."),
+        ("1 1:\n", 1, "Replace the value"),
+        ("1 1:1e999\n", 1, "Use a finite number."),
+        ("1 1:inf\n", 1, "Use a finite number."),
+    ] {
+        let error = parse_libsvm(text, -1.0).unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!("Line {line}: {message}")),
+            "{text:?}: {error}"
+        );
+    }
+    assert!(parse_libsvm("", -1.0).is_err());
+    assert!(parse_libsvm("1\n-1\n", -1.0).is_err());
+    assert!(parse_libsvm("1 1:1\n", f64::NAN).is_err());
+    // Windows line ends, tabs and a last line without an end are valid.
+    let problem = parse_libsvm("1\t1:1 \r\n-1 2:-0\r\n+2.5", 0.0).unwrap();
+    assert_eq!(problem.labels, [1.0, -1.0, 2.5]);
+    assert_eq!(
+        problem.rows[2],
+        [Feature {
+            index: 3,
+            value: 0.0
+        }]
+    );
+    let path = folder("bytes").join("data");
+    fs::write(&path, [0xff, 0xfe]).unwrap();
+    assert!(matches!(read_libsvm(path, -1.0), Err(Error::File { .. })));
+}
+
+#[test]
+fn a_test_file_can_have_more_features_than_the_model() {
+    let data = parse_libsvm("1 1:1\n-1 1:-1\n", 1.0).unwrap();
+    let model = train(&data, &Parameter::new(SolverType::L2rLr)).unwrap();
+    // Index 2 is the bias of the model. A data feature must not take its place.
+    let known = model.parse_libsvm("1 1:0.5\n").unwrap();
+    let wider = model.parse_libsvm("1 1:0.5 2:100 7:3\n").unwrap();
+    assert_eq!(known.rows, wider.rows);
+}
+
+#[test]
+fn damaged_model_files_return_errors() {
+    let good = "solver_type L2R_LR\nnr_class 2\nlabel 1 -1\nnr_feature 2\nbias 1\nw\n1 \n2 \n3 \n";
+    assert!(Model::from_text(good).is_ok());
+    for (from, to) in [
+        ("L2R_LR", "OTHER"),
+        ("nr_class 2\n", ""),
+        ("nr_class 2", "nr_class 3"),
+        ("nr_class 2", "nr_class -2"),
+        ("nr_class 2", "nr_class 18446744073709551615"),
+        ("nr_feature 2", "nr_feature 18446744073709551615"),
+        ("nr_feature 2\n", ""),
+        ("nr_feature 2", "nr_feature 2\nnr_feature 2"),
+        ("label 1 -1\n", ""),
+        ("label 1 -1", "label 1 x"),
+        ("bias 1\n", ""),
+        ("bias 1", "bias nan"),
+        ("bias 1", "bias -1"),
+        ("bias 1", "bias 1\nrho 2"),
+        ("bias 1", "bias 1\nextra 2"),
+        ("w\n", ""),
+        ("3 \n", ""),
+        ("3 \n", "3 \n4 \n"),
+        ("3 \n", "3x \n"),
+        ("L2R_LR", "ONECLASS_SVM"),
+        ("L2R_LR", "L2R_L2LOSS_SVR"),
+        ("L2R_LR", "MCSVM_CS"),
+    ] {
+        assert!(good.contains(from));
+        assert!(
+            Model::from_text(&good.replacen(from, to, 1)).is_err(),
+            "{from:?} to {to:?}"
+        );
+    }
+    let mut model = Model::from_text(good).unwrap();
+    model.weights.pop();
+    assert!(model.to_text().is_err());
+}
+
+#[test]
+fn selection_rejects_inputs_that_c_leaves_undefined() {
+    let data = parse_libsvm("1 1:1\n-1 1:-1\n", -1.0).unwrap();
+    let logistic = Parameter::new(SolverType::L2rLr);
+    assert!(cross_validation(&data, &logistic, 1).is_err());
+    assert!(find_parameters(&data, &logistic, 1, None, None).is_err());
+    assert!(find_parameters(&data, &logistic, 2, Some(0.0), None).is_err());
+    assert!(find_parameters(&data, &logistic, 2, Some(f64::INFINITY), None).is_err());
+    let dual = Parameter::new(SolverType::L2rLrDual);
+    assert!(find_parameters(&data, &dual, 2, None, None).is_err());
+    let one = parse_libsvm("1 1:1\n", -1.0).unwrap();
+    assert!(cross_validation(&one, &logistic, 2).is_err());
+    // C starts from C = 0 here and trains without data.
+    let huge = parse_libsvm("1 1:1e200\n-1 1:-1e200\n", -1.0).unwrap();
+    assert!(find_parameters(&huge, &logistic, 2, None, None).is_err());
+}
+
+proptest! {
+    #[test]
+    fn saved_weights_load_with_the_same_bits(
+        weights in prop::collection::vec(any::<f64>().prop_filter("NaN has no text form", |v| !v.is_nan()), 1..20),
+        rho in any::<f64>().prop_filter("NaN has no text form", |v| !v.is_nan()),
+    ) {
+        let model = Model {
+            parameter: Parameter::new(SolverType::OneclassSvm),
+            nr_class: 2,
+            nr_feature: weights.len(),
+            bias: -1.0,
+            rho: Some(rho),
+            labels: None,
+            weights,
+            decision_values: Vec::new(),
+            predictions: Vec::new(),
+        };
+        let loaded = Model::from_text(&model.to_text().unwrap()).unwrap();
+        prop_assert_eq!(bits(loaded.weights), bits(model.weights));
+        prop_assert_eq!(bits(loaded.rho), bits(model.rho));
+    }
+
+    #[test]
+    fn readers_do_not_panic(text in "[ -~\n\t]{0,200}", tail in "([-+0-9.:e \n]|w|label|bias|rho|nr_class){0,60}") {
+        let _ = parse_libsvm(&text, 1.0);
+        let _ = parse_libsvm(&tail, -1.0);
+        let _ = Model::from_text(&text);
+        let _ = Model::from_text(&format!("solver_type L2R_LR nr_class 2 label 1 2 nr_feature 1 {tail}"));
+    }
+
+    #[test]
+    fn each_row_adds_up_to_one(values in prop::collection::vec(-50.0_f64..50.0, 3..12), classes in 2_i32..5) {
+        let rows: Vec<_> = values
+            .iter()
+            .zip((0..classes).cycle())
+            .map(|(value, label)| format!("{label} 1:{value}"))
+            .collect();
+        let text = rows.join("\n");
+        let problem = parse_libsvm(&text, 1.0).unwrap();
+        let model = train(&problem, &Parameter::new(SolverType::L2rLr)).unwrap();
+        for row in model.predict_probability(&problem).unwrap() {
+            prop_assert_eq!(row.len(), model.nr_class);
+            prop_assert!(row.iter().all(|p| (0.0..=1.0).contains(p)));
+            prop_assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-14);
+        }
+    }
+}

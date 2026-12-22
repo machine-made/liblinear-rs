@@ -19,6 +19,11 @@ Linux with glibc 2.39; see `docs/PARITY.md`.
 > not on crates.io yet, and its API can still change. The checks below cover
 > the saved cases only; they do not prove a match on every input.
 
+It covers the whole C interface: the 12 solvers, the LIBSVM data format, model
+files, probabilities, cross-validation, parameter search and the two commands.
+[CONTRACT.md](CONTRACT.md) lists each C function with its Rust call, and the
+few places where the crate is stricter than C on purpose.
+
 ## What it solves
 
 | Solver | Name in LIBLINEAR | Task |
@@ -48,36 +53,52 @@ Until the crate is published, depend on it from Git:
 liblinear = { git = "https://github.com/machine-made/liblinear-rs" }
 ```
 
-Train on rows in memory, then predict:
+Read a LIBSVM data file, train, save the model and predict:
 
-```rust
-use liblinear::{Feature, Parameter, Problem, SolverType, train};
+```rust,no_run
+use liblinear::{Model, Parameter, SolverType, read_libsvm, train};
 
-let parameter = Parameter {
-    solver_type: SolverType::L2rL2lossSvc,
-    eps: 0.1,
-    c: 1.0,
-    class_weights: Vec::new(),
-    p: 0.1,
-    nu: 0.5,
-    init_sol: None,
-    regularize_bias: true,
-    w_recalc: false,
-};
-let problem = Problem {
-    solvers: vec![SolverType::L2rL2lossSvc],
-    parameter: parameter.clone(),
-    nr_feature: 1,
-    bias: -1.0,
-    labels: vec![1.0],
-    rows: vec![vec![Feature { index: 1, value: 1.0 }]],
-};
-let model = train(&problem, &parameter)?;
-let predictions = model.predict(&problem)?;
-assert_eq!(predictions.len(), 1);
+let data = read_libsvm("heart_scale", 1.0)?; // 1.0 adds a bias feature
+let parameter = Parameter { c: 4.0, ..Parameter::new(SolverType::L2rLr) };
+let model = train(&data, &parameter)?;
+model.save("heart.model")?;
+
+let model = Model::load("heart.model")?;
+let test = model.read_libsvm("heart_scale.test")?;
+let labels = model.predict(&test)?;
+let probabilities = model.predict_probability(&test)?;
 # Ok::<(), liblinear::Error>(())
 ```
-`read_problem` loads a case file in the format of the reference cases (see <https://github.com/machine-made/liblinear-rs/blob/main/reference/README.md>).
+
+`Problem::new` takes rows from memory. `Parameter::new` gives the defaults of
+the C `train` command for each solver.
+
+Choose C by cross-validation:
+
+```rust
+use liblinear::{Parameter, SolverType, cross_validation, find_parameters, parse_libsvm};
+
+let data = parse_libsvm("+1 1:1\n-1 1:-1\n+1 1:2\n-1 1:-2\n", -1.0)?;
+let parameter = Parameter::new(SolverType::L2rLr);
+let best = find_parameters(&data, &parameter, 2, None, None)?;
+let predicted = cross_validation(&data, &Parameter { c: best.c, ..parameter }, 2)?;
+assert_eq!(predicted, data.labels);
+# Ok::<(), liblinear::Error>(())
+```
+
+### Commands
+
+`liblinear-train` and `liblinear-predict` take the options of the C commands
+`train` and `predict`, and write the same model and prediction files:
+
+```sh
+cargo install --git https://github.com/machine-made/liblinear-rs
+liblinear-train -s 0 -c 4 -B 1 heart_scale heart.model
+liblinear-predict -b 1 heart_scale.test heart.model heart.out
+liblinear-train -C -s 0 heart_scale   # search the best C
+```
+
+`--json` prints the result as one JSON line. `--help` lists all options.
 
 Things to know:
 
@@ -103,10 +124,14 @@ source map for every solver.
    output field: weights, decision values, predictions, labels and `rho`.
    [reference/tolerances.json](reference/tolerances.json) states the rule for
    each field.
-3. **Edge cases.** Cases cover `C` from 1e-6 to 1e6, `eps` from 1e-1 to 1e-8,
+3. **The calls around training.** `reference/interface/` holds the C results
+   for model files, probabilities, weight access, cross-validation, parameter
+   search and 18 command lines. Model files, prediction files and result lines
+   must have equal bytes; all other values must have equal bits.
+4. **Edge cases.** Cases cover `C` from 1e-6 to 1e6, `eps` from 1e-1 to 1e-8,
    class weights, bias on, off and free, zero columns, copied rows, one-row
    problems, and the iteration-limit exits.
-4. **Mutation checks.** A changed log, sum order, random generator, sort,
+5. **Mutation checks.** A changed log, sum order, random generator, sort,
    shrinking rule or threshold must fail the comparison. Each has an ignored
    test that shows the failure.
 
@@ -143,14 +168,18 @@ cargo test --locked --doc --all-features
 cargo deny check
 ```
 
-To check the saved reference against its source, use Python 3.12 and Bash. No Python package and no network are needed.
+To check the saved reference against its source, use Python 3.12, Bash and g++. No Python package and no network are needed.
 These commands require a repository checkout (the script and reference data
 are not in the published crate):
 
 ```sh
 python3 scripts/check_reference.py
 python3 scripts/check_reference.py --self-test
+python3 scripts/check_interface.py
 ```
+
+`check_interface.py` also needs g++. It builds the C source three times, once
+with the address and undefined-behaviour sanitizers.
 
 `bash scripts/freeze_reference.sh` replaces the saved reference files. See
 [reference/BUILD.md](reference/BUILD.md) for the build record and
