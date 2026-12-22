@@ -149,6 +149,14 @@ each call, as a new C process does. In cross-validation, one stream serves the
 row order and then all fits. `find_parameters` returns all steps, so a caller
 can draw the search.
 
+`cross_validation_with_threads` and `find_parameters_with_threads` share
+independent fits between threads and return the same bits as with one thread.
+Solvers 0, 2 and 11 draw no random numbers, so each fold is independent. For
+solver 11 each value of p is independent. Sums over rows stay on the calling
+thread, in row order. The other solvers draw from one stream across the folds,
+so their cross-validation stays on one thread. Tests compare 1, 2, 3 and 32
+threads for the search, and 1 and 4 threads for cross-validation.
+
 ### Differences from C, on purpose
 
 | Input or output | C | Rust |

@@ -14,13 +14,15 @@
 
 use liblinear::{
     Error, Feature, Model, Parameter, ParameterSearch, Problem, SolverType, cross_validation,
-    find_parameters, parse_libsvm, read_libsvm, read_problem, train,
+    cross_validation_with_threads, find_parameters, find_parameters_with_threads, parse_libsvm,
+    read_libsvm, read_problem, train,
 };
 use proptest::prelude::*;
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
     fs,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Output},
 };
@@ -164,6 +166,11 @@ fn cross_validation_matches_c() {
         for expected in run.expected["cross_validation"].as_array().unwrap() {
             let folds = usize::try_from(expected["folds"].as_u64().unwrap()).unwrap();
             let targets = cross_validation(&run.problem, &run.parameter, folds).unwrap();
+            let threads = NonZeroUsize::new(4).unwrap();
+            let shared =
+                cross_validation_with_threads(&run.problem, &run.parameter, folds, threads)
+                    .unwrap();
+            assert_eq!(bits(shared), bits(targets.iter().copied()), "{}", run.name);
             assert_eq!(
                 bits(targets),
                 saved_bits(&expected["targets"]),
@@ -208,6 +215,19 @@ fn parameter_search_matches_c() {
             )
             .unwrap();
             compare_search(&best, expected, &run.name);
+            for threads in [2, 3, 32] {
+                let shared = find_parameters_with_threads(
+                    &run.problem,
+                    &run.parameter,
+                    5,
+                    start("start_C"),
+                    start("start_p"),
+                    NonZeroUsize::new(threads).unwrap(),
+                )
+                .unwrap();
+                // The debug text shows each number with all its digits.
+                assert_eq!(format!("{shared:?}"), format!("{best:?}"), "{}", run.name);
+            }
             count += 1;
         }
     }

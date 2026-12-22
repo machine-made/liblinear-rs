@@ -10,14 +10,15 @@ use std::{
     fmt::Write as _,
     fs::File,
     io::{self, BufWriter, Write},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::ExitCode,
     str::FromStr,
 };
 
 use crate::{
-    Error, Model, Parameter, ParameterSearch, Problem, SolverType, cross_validation,
-    find_parameters, format::general, read_libsvm, select::matches, train,
+    Error, Model, Parameter, ParameterSearch, Problem, SolverType, cross_validation_with_threads,
+    find_parameters_with_threads, format::general, read_libsvm, select::matches, train,
 };
 
 const TRAIN_HELP: &str = "\
@@ -55,6 +56,8 @@ Options:
   -C           search the best C for solver 0 or 2, or C and p for solver 11;
                write no model
   -q           do not print the search steps
+  --threads n  use n threads for -v and -C with solver 0, 2 or 11 (default 1);
+               the results are the same for any n
   --json       print the result as one JSON line
   -h, --help   print this text
   --version    print the version
@@ -211,6 +214,7 @@ struct TrainOptions {
     search: bool,
     quiet: bool,
     json: bool,
+    threads: NonZeroUsize,
     data: PathBuf,
     model: PathBuf,
 }
@@ -228,6 +232,7 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
         search: false,
         quiet: false,
         json: false,
+        threads: NonZeroUsize::MIN,
         data: PathBuf::new(),
         model: PathBuf::new(),
     };
@@ -245,6 +250,7 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
             "-C" => result.search = true,
             "-R" => result.parameter.regularize_bias = false,
             "-q" => result.quiet = true,
+            "--threads" => result.threads = options.value(option)?,
             "--json" => result.json = true,
             _ => {
                 let label = option
@@ -312,7 +318,8 @@ fn train_command(
         return search(&problem, &options, folds, out);
     }
     if options.folds.is_some() {
-        let targets = cross_validation(&problem, &options.parameter, folds)?;
+        let targets =
+            cross_validation_with_threads(&problem, &options.parameter, folds, options.threads)?;
         return report_folds(&problem, &options, &targets, out);
     }
     let model = train(&problem, &options.parameter)?;
@@ -361,12 +368,13 @@ fn search(
 ) -> Result<(), Stop> {
     // C takes a start value of zero or less as "not given".
     let given = |value: Option<f64>| value.filter(|value| *value > 0.0);
-    let best = find_parameters(
+    let best = find_parameters_with_threads(
         problem,
         &options.parameter,
         folds,
         given(options.c),
         given(options.p),
+        options.threads,
     )?;
     if options.json {
         writeln!(

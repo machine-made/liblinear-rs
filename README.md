@@ -86,6 +86,10 @@ assert_eq!(predicted, data.labels);
 # Ok::<(), liblinear::Error>(())
 ```
 
+`find_parameters_with_threads` does the same search on many threads and
+returns the same bits as the C search. Solvers 0 and 2 share the folds, and
+solver 11 shares its 20 values of p.
+
 ### Commands
 
 `liblinear-train` and `liblinear-predict` take the options of the C commands
@@ -111,7 +115,8 @@ Things to know:
   `Model::decision_values` score another `Problem`.
 - `Error` names the failed check and the correction.
 - Results are the same on every run and every thread count on one CPU type.
-  The crate uses no threads.
+  Only `cross_validation_with_threads` and `find_parameters_with_threads`
+  start threads.
 
 [CONTRACT.md](CONTRACT.md) lists the units, shapes, error rules and the
 source map for every solver.
