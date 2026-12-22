@@ -186,6 +186,9 @@ python3 scripts/check_interface.py
 `check_interface.py` also needs g++. It builds the C source three times, once
 with the address and undefined-behaviour sanitizers.
 
+`python3 scripts/compare_commands.py --seed 1` compares the Rust commands with
+the C commands on 400 new random data sets. Another seed makes other data.
+
 `bash scripts/freeze_reference.sh` replaces the saved reference files. See
 [reference/BUILD.md](reference/BUILD.md) for the build record and
 [vendor/liblinear/PROVENANCE.md](vendor/liblinear/PROVENANCE.md) for the
