@@ -590,6 +590,22 @@ fn damaged_model_files_return_errors() {
 }
 
 #[test]
+fn a_search_that_ends_at_the_largest_c_has_no_warning() {
+    let data = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", -1.0).unwrap();
+    // With this tolerance the weights never change, so the search has five steps.
+    let parameter = Parameter {
+        eps: 10.0,
+        ..Parameter::new(SolverType::L2rLr)
+    };
+    // The C command prints "maximum C reached" for 65 and not for 64.
+    for (start, steps, reached) in [(64.0, 5, false), (65.0, 4, true)] {
+        let best = find_parameters(&data, &parameter, 2, Some(start), None).unwrap();
+        assert_eq!(best.paths[0].steps.len(), steps);
+        assert_eq!(best.paths[0].reached_largest_c, reached);
+    }
+}
+
+#[test]
 fn a_parameter_search_ignores_initial_weights() {
     let data = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", -1.0).unwrap();
     let plain = Parameter::new(SolverType::L2rLr);
