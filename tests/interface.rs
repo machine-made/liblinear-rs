@@ -394,6 +394,42 @@ fn commands_warn_only_when_needed() {
     assert!(errors(&["-C", "-v", "2", "data"]).contains("Using -s 2"));
 }
 
+#[test]
+fn commands_follow_quiet_and_zero_options() {
+    let folder = folder("command-options");
+    fs::write(folder.join("data"), "1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n").unwrap();
+    let output = |program, arguments: &[&str]| -> String {
+        let output = command(program, &folder, arguments);
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{arguments:?}: {errors}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    // C takes a start value of zero for p as "not given".
+    let search = output(TRAIN, &["-C", "-s", "11", "-v", "2", "data"]);
+    assert!(search.contains("Best p = "), "{search}");
+    assert_eq!(
+        output(TRAIN, &["-C", "-s", "11", "-p", "0", "-v", "2", "data"]),
+        search
+    );
+
+    output(TRAIN, &["-s", "0", "-q", "data", "model"]);
+    let files = ["data", "model", "output"];
+    let predict = |options: &[&str]| {
+        let text = output(PREDICT, &[options, &files].concat());
+        (text, fs::read_to_string(folder.join("output")).unwrap())
+    };
+    let (score, labels) = predict(&[]);
+    assert_eq!(score, "Accuracy = 100% (4/4)\n");
+    assert_eq!(labels, "1\n-1\n1\n-1\n");
+    assert_eq!(predict(&["-b", "0"]), (score, labels.clone()));
+    assert!(predict(&["-b", "1"]).1.starts_with("labels 1 -1\n"));
+    assert_eq!(predict(&["-q"]), (String::new(), labels));
+    // --json asks for the score, so -q does not hide it.
+    let json = predict(&["--json"]);
+    assert!(json.0.starts_with('{'), "{}", json.0);
+    assert_eq!(predict(&["-q", "--json"]), json);
+}
+
 /// An output that fails with one kind of error.
 struct Broken(std::io::ErrorKind);
 
@@ -525,22 +561,51 @@ fn damaged_model_files_return_errors() {
         );
     }
     let mut model = Model::from_text(good).unwrap();
+    model.labels = Some(vec![1]);
+    let error = model.to_text().unwrap_err().to_string();
+    assert!(error.contains("Set one label for each class."), "{error}");
+    model.labels = Some(vec![1, -1]);
     model.weights.pop();
     assert!(model.to_text().is_err());
+}
+
+#[test]
+fn a_parameter_search_ignores_initial_weights() {
+    let data = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", -1.0).unwrap();
+    let plain = Parameter::new(SolverType::L2rLr);
+    // The length is wrong for this problem, so a fit that uses it fails.
+    let initial = Parameter {
+        init_sol: Some(vec![5.0; 3]),
+        ..plain.clone()
+    };
+    assert_eq!(
+        find_parameters(&data, &initial, 2, None, None).unwrap(),
+        find_parameters(&data, &plain, 2, None, None).unwrap()
+    );
 }
 
 #[test]
 fn selection_rejects_inputs_that_c_leaves_undefined() {
     let data = parse_libsvm("1 1:1\n-1 1:-1\n", -1.0).unwrap();
     let logistic = Parameter::new(SolverType::L2rLr);
-    assert!(cross_validation(&data, &logistic, 1).is_err());
+    let too_few = |result: Result<Vec<f64>, liblinear::Error>| {
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("Use at least two folds and two data rows."),
+            "{error}"
+        );
+    };
+    too_few(cross_validation(&data, &logistic, 0));
+    too_few(cross_validation(&data, &logistic, 1));
+    // Two rows are enough: each fit has one row and so one class.
+    assert_eq!(cross_validation(&data, &logistic, 2).unwrap(), [-1.0, 1.0]);
     assert!(find_parameters(&data, &logistic, 1, None, None).is_err());
     assert!(find_parameters(&data, &logistic, 2, Some(0.0), None).is_err());
     assert!(find_parameters(&data, &logistic, 2, Some(f64::INFINITY), None).is_err());
     let dual = Parameter::new(SolverType::L2rLrDual);
     assert!(find_parameters(&data, &dual, 2, None, None).is_err());
     let one = parse_libsvm("1 1:1\n", -1.0).unwrap();
-    assert!(cross_validation(&one, &logistic, 2).is_err());
+    too_few(cross_validation(&one, &logistic, 2));
     // C starts from C = 0 here and trains without data.
     let huge = parse_libsvm("1 1:1e200\n-1 1:-1e200\n", -1.0).unwrap();
     assert!(find_parameters(&huge, &logistic, 2, None, None).is_err());

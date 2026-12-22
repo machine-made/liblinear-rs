@@ -20,12 +20,7 @@ pub fn general(value: f64, precision: usize) -> String {
     let limit = i32::try_from(precision).unwrap_or(i32::MAX);
     if exponent < -4 || exponent >= limit {
         let (first, rest) = digits.split_at_checked(1).unwrap_or((&digits, ""));
-        let mark = if exponent < 0 { '-' } else { '+' };
-        return format!(
-            "{sign}{}e{mark}{:02}",
-            join(first, rest),
-            exponent.unsigned_abs()
-        );
+        return format!("{sign}{}e{exponent:+03}", join(first, rest));
     }
     if exponent < 0 {
         let zeros = "0".repeat(exponent.unsigned_abs().saturating_sub(1) as usize);

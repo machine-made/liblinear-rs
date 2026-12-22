@@ -642,3 +642,25 @@ fn quote(text: &str) -> String {
     quoted.push('"');
     quoted
 }
+
+#[cfg(test)]
+mod tests {
+    use super::quote;
+
+    #[test]
+    #[expect(clippy::unwrap_used, reason = "The test reads its own text")]
+    fn quoted_text_is_json() {
+        for text in [
+            "plain",
+            "a \"b\" c",
+            "C:\\new\\table",
+            "a\n\t\u{1}\u{7f}",
+            "é",
+        ] {
+            let quoted = quote(text);
+            assert_eq!(serde_json::from_str::<String>(&quoted).unwrap(), text);
+        }
+        assert_eq!(quote("a é"), "\"a é\"");
+        assert_eq!(quote("\n"), "\"\\u000a\"");
+    }
+}
