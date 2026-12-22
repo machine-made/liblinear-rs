@@ -22,7 +22,7 @@ use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, ExitCode, Output},
 };
 
 fn saved(name: &str) -> PathBuf {
@@ -365,6 +365,62 @@ fn commands_report_errors_and_json() {
     assert!(folds["squared_correlation"].as_f64().unwrap() > 0.9);
     let best = line(TRAIN, &["--json", "-C", "-s", "0", "heart_scale"]);
     assert!(best["p"].is_null() && best["accuracy"].as_f64().unwrap() > 0.8);
+}
+
+#[test]
+fn commands_warn_only_when_needed() {
+    let folder = folder("command-warnings");
+    fs::write(folder.join("data"), "1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n").unwrap();
+    let errors = |arguments: &[&str]| -> String {
+        let output = command(TRAIN, &folder, arguments);
+        assert!(output.status.success(), "{arguments:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for arguments in [
+        &["data"][..],
+        &["-v", "2", "data"],
+        &["-v", "4", "data"],
+        &["-C", "-s", "0", "-v", "4", "data"],
+        &["-w1", "2", "data"],
+        // Regression and one-class models have no classes to weigh.
+        &["-s", "11", "-w9", "2", "data"],
+        &["-s", "21", "-w9", "2", "data"],
+    ] {
+        assert_eq!(errors(arguments), "", "{arguments:?}");
+    }
+    let folds = "WARNING: more folds than data rows. Each row is its own fold.\n";
+    assert_eq!(errors(&["-v", "5", "data"]), folds);
+    assert_eq!(errors(&["-C", "-s", "0", "data"]), folds);
+    assert!(errors(&["-C", "-v", "2", "data"]).contains("Using -s 2"));
+}
+
+/// An output that fails with one kind of error.
+struct Broken(std::io::ErrorKind);
+
+impl std::io::Write for Broken {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(self.0.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_closed_pipe_gives_no_message() {
+    use std::io::ErrorKind;
+    for (kind, message) in [
+        (ErrorKind::BrokenPipe, ""),
+        (ErrorKind::StorageFull, "ERROR: Cannot write the output."),
+    ] {
+        let mut errors = Vec::new();
+        let code = liblinear::cli::run_train(&["--help".into()], &mut Broken(kind), &mut errors);
+        assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::FAILURE));
+        let errors = String::from_utf8(errors).unwrap();
+        assert!(errors.starts_with(message), "{errors}");
+        assert_eq!(errors.is_empty(), message.is_empty());
+    }
 }
 
 #[test]
