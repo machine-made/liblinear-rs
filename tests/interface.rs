@@ -325,6 +325,11 @@ fn commands_report_errors_and_json() {
         (TRAIN, &["-s"], "Set a number after -s."),
         (
             TRAIN,
+            &["--threads", "0", "heart_scale"],
+            "Set a number after --threads.",
+        ),
+        (
+            TRAIN,
             &["-s", "8", "heart_scale"],
             "solver 8 does not exist.",
         ),
@@ -446,6 +451,18 @@ fn commands_follow_quiet_and_zero_options() {
         output(TRAIN, &["-C", "-s", "11", "-p", "0", "-v", "2", "data"]),
         search
     );
+
+    // More threads give the same text.
+    for arguments in [
+        &["-C", "-s", "11", "-v", "2", "data"][..],
+        &["-C", "-s", "0", "-v", "2", "data"],
+        &["-s", "2", "-v", "2", "data"],
+    ] {
+        assert_eq!(
+            output(TRAIN, &[&["--threads", "3"], arguments].concat()),
+            output(TRAIN, arguments)
+        );
+    }
 
     output(TRAIN, &["-s", "0", "-q", "data", "model"]);
     let files = ["data", "model", "output"];
@@ -617,6 +634,39 @@ fn a_search_that_ends_at_the_largest_c_has_no_warning() {
         let best = find_parameters(&data, &parameter, 2, Some(start), None).unwrap();
         assert_eq!(best.paths[0].steps.len(), steps);
         assert_eq!(best.paths[0].reached_largest_c, reached);
+    }
+}
+
+#[test]
+fn a_search_without_loss_starts_at_the_largest_c() {
+    // The square of the second target is zero, but the square of the sum is not.
+    for target in ["0", "1.2e-162"] {
+        let text = format!("{target} 1:1\n-{target} 1:-1\n{target} 1:2\n-{target} 1:-2\n");
+        let data = parse_libsvm(&text, -1.0).unwrap();
+        let parameter = Parameter::new(SolverType::L2rL2lossSvr);
+        let best = find_parameters(&data, &parameter, 2, None, None).unwrap();
+        // The C command prints log2c=20.00 once for each of the 20 values of p.
+        assert_eq!(bits([best.c, best.score]), bits([1_048_576.0, 0.0]));
+        assert_eq!(best.paths.len(), 20);
+        for path in &best.paths {
+            assert_eq!(path.steps.len(), 1);
+            assert!(path.reached_largest_c);
+        }
+    }
+}
+
+#[test]
+fn an_intercept_needs_a_class_of_the_model() {
+    for bias in [-1.0, 1.0] {
+        let data = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", bias).unwrap();
+        let model = |solver| train(&data, &Parameter::new(solver)).unwrap();
+        let classifier = model(SolverType::L2rLr);
+        assert!(classifier.intercept(1).is_some());
+        assert_eq!(classifier.intercept(2), None);
+        // A regression model has the same value for each class.
+        let regression = model(SolverType::L2rL2lossSvr);
+        assert!(regression.intercept(0).is_some());
+        assert_eq!(regression.intercept(2), regression.intercept(0));
     }
 }
 

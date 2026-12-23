@@ -385,6 +385,8 @@ mod tests {
     #![expect(clippy::unwrap_used, reason = "The tests use their own folder")]
 
     use super::{rename, replace_file, temporary_file};
+    #[cfg(unix)]
+    use std::{cell::Cell, path::Path};
     use std::{
         fs::{self, File},
         io::{Error, ErrorKind, Write},
@@ -451,6 +453,47 @@ mod tests {
         let path = folder("missing").join("none").join("model");
         let error = replace_file(&path, |_| Ok(()), rename).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_cannot_exist_starts_no_new_file() {
+        let folder = folder("long-name");
+        let path = folder.join("m".repeat(300));
+        let started = Cell::new(false);
+        let write = |_: &File| {
+            started.set(true);
+            Ok(())
+        };
+        let error = replace_file(&path, write, rename).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidFilename);
+        assert!(!started.get());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    // A full disk is the usual case, but a test cannot make one. Here the
+    // path of the model just fits the system limit, and the longer path of
+    // the new file does not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_file_that_fails_keeps_the_old_file() {
+        const LIMIT: usize = 4095;
+        let top = folder("long-path");
+        let mut folder = top.clone();
+        let length = |path: &Path| path.as_os_str().len();
+        while let Some(left @ 1..) = LIMIT
+            .checked_sub("//model".len())
+            .and_then(|limit| limit.checked_sub(length(&folder)))
+        {
+            folder.push("d".repeat(left.min(200)));
+        }
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("model");
+        fs::write(&path, "old").unwrap();
+        let error = replace_file(&path, |mut file| file.write_all(b"new"), rename).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidFilename);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        fs::remove_dir_all(top).unwrap();
     }
 
     #[test]
