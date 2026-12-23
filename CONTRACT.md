@@ -191,6 +191,7 @@ act as class weights, and rows with weight 0 that are removed by hand.
 | Model file: repeated or missing key, extra text, sizes that do not agree | Undefined or ignored | Error |
 | Model file: training options | Not set | C defaults of the solver |
 | `cross_validation` with fewer than 2 folds or rows | Undefined | Error |
+| Training that ends with a model weight that is infinite or NaN, as solver 7 with `-c 1e-322` | A model with these weights | Error, also in cross-validation and in the search |
 | `find_parameters`: features so large that the first C is 0 | Trains with C = 0 | Error |
 | `find_parameters`: solver 11, `start_p` given, all targets zero | Undefined cast | Starts at the last of the 20 steps |
 | `find_parameters`: another solver | No result | Error |

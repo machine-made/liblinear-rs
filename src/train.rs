@@ -46,7 +46,8 @@ use crate::{
 ///
 /// # Errors
 ///
-/// Returns an error for invalid inputs.
+/// Returns an error for invalid inputs, and if a weight of the model is not
+/// finite. C returns such a model, for example for solver 7 and a C of 1e-322.
 ///
 /// ```
 /// use liblinear::{Feature, Parameter, Problem, SolverType, train};
@@ -92,7 +93,8 @@ pub fn train(problem: &Problem, parameter: &Parameter) -> Result<Model, Error> {
 ///
 /// Returns an error if the weight count is not the row count, if a weight is
 /// negative or not finite, if no weight is above zero, if C times a weight is
-/// zero or not finite, and for the one-class solver.
+/// zero or not finite, if a weight of the model is not finite, and for the
+/// one-class solver.
 /// Returns the same input errors as [`train`].
 ///
 /// ```
@@ -361,13 +363,14 @@ impl<'a> Kept<'a> {
 /// The model has no decision values and no predictions.
 ///
 /// # Errors
-/// Returns an error when an array size does not fit the model.
+/// Returns an error when an array size does not fit the model, and when a
+/// model weight is not finite.
 pub(crate) fn fit(
     data: &Data<'_>,
     parameter: &Parameter,
     random: &mut dyn FnMut() -> u32,
 ) -> Result<Model, Error> {
-    fit_core(
+    let model = fit_core(
         data,
         parameter,
         ddot,
@@ -376,7 +379,20 @@ pub(crate) fn fit(
         false,
         mcsvm_cs::sort,
         false,
-    )
+    )?;
+    finite(model)
+}
+
+/// Refuse a model with a weight that is not finite. C saves such a model.
+fn finite(model: Model) -> Result<Model, Error> {
+    if model.weights.iter().all(|weight| weight.is_finite()) {
+        Ok(model)
+    } else {
+        Err(Error::input(
+            0,
+            "The model weights are not finite. Use a C, class weights and row weights closer to 1, or smaller feature values.",
+        ))
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // The parity checks change one hook each.
@@ -402,7 +418,7 @@ fn train_core(
         sorter,
         svr_mutated,
     )?;
-    score_training_rows(model, problem)
+    score_training_rows(finite(model)?, problem)
 }
 
 fn whole<'a>(problem: &'a Problem, rows: &'a [&'a [Feature]]) -> Data<'a> {
