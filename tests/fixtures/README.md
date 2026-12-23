@@ -1,5 +1,13 @@
 # C reference tables
 
+`sigmoid_table.json` holds 200 results of `sigmoid_train`. The function comes
+unchanged from LIBSVM. Builds with `-O0` and `-O2` write the same bytes:
+
+```sh
+g++ -x c++ -std=c++11 -O2 tests/fixtures/sigmoid_table.c -o /tmp/sigmoid_table
+/tmp/sigmoid_table > tests/fixtures/sigmoid_table.json
+```
+
 `row_weights.json` comes from a changed copy of the C source. Make or check it
 with `scripts/check_row_weights.py`.
 

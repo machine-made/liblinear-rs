@@ -215,7 +215,7 @@ impl Model {
         }
     }
 
-    fn scores<'a>(
+    pub(crate) fn scores<'a>(
         &self,
         rows: impl ExactSizeIterator<Item = &'a [Feature]>,
     ) -> Result<Vec<Vec<f64>>, Error> {

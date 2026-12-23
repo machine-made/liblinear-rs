@@ -181,6 +181,25 @@ act as class weights, and rows with weight 0 that are removed by hand.
 
 `find_parameters` takes no row weights.
 
+### Probabilities for all classifiers
+
+`calibrate` is not in LIBLINEAR 2.50. It works with solvers 0 to 7.
+
+| Step | Meaning |
+| --- | --- |
+| Folds | The rows of each class are shuffled and dealt to the folds in turn, so each training part has every class. A class needs two rows |
+| Scores | Each fold gets decision values from a model without its rows. Each fit starts the random stream at seed 1, as `train` does |
+| Curve | `1 / (1 + exp(slope * score + offset))`, one per score column. The fit is `sigmoid_train` of LIBSVM. 200 saved fits have the same bits as in C (`tests/fixtures/sigmoid_table.json`) |
+| Two classes | One curve gives the first label, and 1 minus it the second. Solver 4 has two curves |
+| More classes | The curves of the classes divided by their sum |
+| Class weights | They change the training and not the curve fit, so the values follow the class counts in the data |
+
+No C result exists for the whole call. A test draws labels from known
+probabilities and requires a mean distance below 0.05 for two and three
+classes. The limits for three classes are 0.08 for solver 4 and 0.15 for
+solver 3. The one-against-rest scores of solver 3 can be almost equal for all
+rows of a class that lies between others, so they hold little to fit.
+
 ### Differences from C, on purpose
 
 | Input or output | C | Rust |

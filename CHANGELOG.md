@@ -11,6 +11,7 @@
 - Added the commands `liblinear-train` and `liblinear-predict` with the options and output files of the C commands, and `--json`
 - Added `train_with_row_weights` and `cross_validation_with_row_weights`: one weight for each row multiplies C. With all weights at 1 the result bits do not change
 - Added the option `-W file` of `liblinear-train` for row weights
+- Added `calibrate` and `Calibration`: probabilities for the solvers 0 to 7, also for support vector classification. The curve fit is the one of LIBSVM, with the same bits
 - `train`, cross-validation and the search return an error if a model weight is infinite or NaN. C saves such a model
 - Reduced the work of `train`. The result bits stay the same
 - `train` scores the training rows once instead of twice

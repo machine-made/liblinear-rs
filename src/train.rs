@@ -421,7 +421,7 @@ fn train_core(
     score_training_rows(finite(model)?, problem)
 }
 
-fn whole<'a>(problem: &'a Problem, rows: &'a [&'a [Feature]]) -> Data<'a> {
+pub(crate) fn whole<'a>(problem: &'a Problem, rows: &'a [&'a [Feature]]) -> Data<'a> {
     Data {
         nr_feature: problem.nr_feature,
         bias: problem.bias,
@@ -777,7 +777,7 @@ fn train_regression(
 }
 
 #[allow(clippy::cast_possible_truncation)] // Validation requires exact i32 labels.
-fn group_classes(problem: &Data<'_>) -> Result<(Vec<i32>, Vec<Vec<usize>>), Error> {
+pub(crate) fn group_classes(problem: &Data<'_>) -> Result<(Vec<i32>, Vec<Vec<usize>>), Error> {
     let mut labels = Vec::new();
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for (i, &value) in problem.labels.iter().enumerate() {
