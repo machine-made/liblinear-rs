@@ -22,6 +22,7 @@ impl Model {
     /// An existing file is written in place, as in C. It keeps its owner, its
     /// permissions and its links. If a write fails, the file is incomplete. To
     /// keep the old model in that case, save to a new name and rename the file.
+    /// The new file then has its own owner and permissions, so set them first.
     ///
     /// # Errors
     ///
