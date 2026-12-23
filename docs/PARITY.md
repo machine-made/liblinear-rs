@@ -30,7 +30,7 @@ cargo nextest run --locked --test interface
 ```
 
 `scripts/compare_commands.py` runs the commands of both builds on random data
-and options and requires equal bytes. With seeds 20261222 and 7, all 800 runs
+and options and requires equal bytes on standard output and in the files. With seeds 20261222 and 7, all 800 runs
 are equal: 519 fits with predictions, 235 cross-validations and 46 searches.
 
 The frozen 2.50 source uses line-search Newton with preconditioned CG.

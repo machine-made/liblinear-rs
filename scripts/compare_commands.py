@@ -2,7 +2,9 @@
 """Compare the Rust commands with the C commands on new random data.
 
 Build both, then give them the same data and options. The exit codes, the
-printed text, the model files and the prediction files must have equal bytes.
+standard output, the model files and the prediction files must have equal
+bytes. The warnings and errors on standard error have other words, so this
+script does not compare them.
 The same seed makes the same runs. Another seed makes new ones.
 """
 
@@ -94,7 +96,8 @@ def main() -> None:
             left = results(temporary / f"{number}-c", *c, run)
             right = results(temporary / f"{number}-rust", *rust, run)
             # A run that C refuses would prove little.
-            return left == right and left[0] == 0
+            accepted = all(code == 0 for code in left if isinstance(code, int))
+            return left == right and accepted
 
         with ThreadPoolExecutor() as pool:
             equal = list(pool.map(compare, enumerate(runs)))

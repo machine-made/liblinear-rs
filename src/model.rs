@@ -364,15 +364,16 @@ impl Model {
     ///
     /// Classes follow the order of `labels`. Each row adds up to 1.
     /// Only the logistic regression solvers 0, 6 and 7 give probabilities.
-    /// With more than two classes, the values are the scaled one-class-against-rest
-    /// probabilities, as in C `predict_probability`. If all of them are too small
-    /// for a number, C returns NaN. This method returns their true ratios.
+    /// Unless the model has two classes, the values are the scaled
+    /// one-class-against-rest probabilities, as in C `predict_probability`. If all
+    /// of them are too small for a number, C returns NaN. This method returns
+    /// their true ratios.
     ///
     /// # Errors
     ///
     /// Returns an error for a model of another solver.
-    /// Returns an error if a model with more than two classes gives minus
-    /// infinity for all scores of a row, because the ratios are then unknown.
+    /// Returns an error if a model with one label, or with more than two, gives
+    /// minus infinity for all scores of a row, because the ratios are then unknown.
     /// Returns the same row errors as [`Model::decision_values`].
     ///
     /// ```
@@ -390,7 +391,11 @@ impl Model {
         }
         let mut result = self.decision_values(problem)?;
         for values in &mut result {
-            let scores = values.clone();
+            let scores = if self.nr_class == 2 {
+                Vec::new()
+            } else {
+                values.clone()
+            };
             for value in values.iter_mut() {
                 *value = 1.0 / (1.0 + (-*value).exp());
             }

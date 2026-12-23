@@ -621,6 +621,54 @@ fn damaged_model_files_return_errors() {
     assert!(model.to_text().is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_saved_model_keeps_the_access_and_the_links_of_the_file() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let folder = folder("save-in-place");
+    let model = |text| {
+        train(
+            &parse_libsvm(text, -1.0).unwrap(),
+            &Parameter::new(SolverType::L2rLr),
+        )
+    };
+    let first = model("1 1:1\n-1 1:-1\n").unwrap();
+    let second = model("1 1:1\n-1 1:-2\n").unwrap();
+    let [path, name, link] = ["model", "name", "link"].map(|name| folder.join(name));
+    first.save(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    fs::hard_link(&path, &name).unwrap();
+    symlink(&path, &link).unwrap();
+    let old = fs::metadata(&path).unwrap();
+    for (target, model) in [(&path, &second), (&link, &first)] {
+        model.save(target).unwrap();
+        // The same file number means the same owner, group and access list.
+        let new = fs::metadata(&path).unwrap();
+        assert_eq!((new.ino(), new.mode()), (old.ino(), old.mode()));
+        assert_eq!(fs::read_to_string(&name).unwrap(), model.to_text().unwrap());
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+    }
+}
+
+#[test]
+fn a_model_that_cannot_be_written_is_an_error() {
+    let folder = folder("save-errors");
+    let data = parse_libsvm("1 1:1\n-1 1:-1\n", -1.0).unwrap();
+    let mut model = train(&data, &Parameter::new(SolverType::L2rLr)).unwrap();
+    for path in [folder.clone(), folder.join("none").join("model")] {
+        let error = model.save(path).unwrap_err().to_string();
+        assert!(error.starts_with("Cannot write the model file."), "{error}");
+    }
+    // A model without its weights does not touch the old file.
+    let path = folder.join("model");
+    model.save(&path).unwrap();
+    let old = fs::read_to_string(&path).unwrap();
+    model.weights.clear();
+    assert!(model.save(&path).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+}
+
 #[test]
 fn a_search_that_ends_at_the_largest_c_has_no_warning() {
     let data = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", -1.0).unwrap();
@@ -676,13 +724,17 @@ fn very_small_probabilities_keep_their_ratios() {
     let model = Model::from_text(text).unwrap();
     // C writes "nan" here, because 1 / (1 + exp(1000)) is 0 for each class.
     let far = model.predict_probability(&parse_libsvm("1 1:1\n", -1.0).unwrap());
+    // The bits are exact: the library does these same operations in this order.
     let second = (-1.0_f64).exp();
     let sum = 1.0 + second;
     assert_eq!(far.unwrap(), [[1.0 / sum, second / sum, 0.0]]);
-    // These scores have no ratios.
-    let endless = model.predict_probability(&parse_libsvm("1 1:1e306\n", -1.0).unwrap());
-    let error = endless.unwrap_err().to_string();
-    assert!(error.contains("minus infinity"), "{error}");
+    // These scores have no ratios, and one label is no exception.
+    let one = "solver_type L2R_LR\nnr_class 1\nlabel 1\nnr_feature 1\nbias -1\nw\n-1000 \n";
+    for model in [model, Model::from_text(one).unwrap()] {
+        let endless = model.predict_probability(&parse_libsvm("1 1:1e306\n", -1.0).unwrap());
+        let error = endless.unwrap_err().to_string();
+        assert!(error.contains("minus infinity"), "{error}");
+    }
 }
 
 #[test]

@@ -19,9 +19,11 @@ def problems(code: str) -> list[str]:
 
 class PrintRule(unittest.TestCase):
     def test_each_bracket_is_found(self) -> None:
+        # The message has the path separator of the system.
+        expected = f"{Path('src/part.rs')}: library must not print"
         for code in ('println!("x");', 'println!["x"];', 'println!{"x"}', "dbg! (x);"):
             with self.subTest(code):
-                self.assertEqual(problems(code), ["src/part.rs: library must not print"])
+                self.assertEqual(problems(code), [expected])
 
     def test_other_text_is_allowed(self) -> None:
         for code in ('// println!("x")', 'let x = "println!(1)";', "writeln!(out)?;"):
