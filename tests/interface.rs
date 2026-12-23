@@ -629,6 +629,10 @@ fn very_small_probabilities_keep_their_ratios() {
     let second = (-1.0_f64).exp();
     let sum = 1.0 + second;
     assert_eq!(far.unwrap(), [[1.0 / sum, second / sum, 0.0]]);
+    // These scores have no ratios.
+    let endless = model.predict_probability(&parse_libsvm("1 1:1e306\n", -1.0).unwrap());
+    let error = endless.unwrap_err().to_string();
+    assert!(error.contains("minus infinity"), "{error}");
 }
 
 #[test]

@@ -9,7 +9,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufWriter, ErrorKind, Write},
     path::{Path, PathBuf},
-    process,
     str::{FromStr, SplitAsciiWhitespace},
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -27,9 +26,12 @@ impl Model {
     /// keeps the permissions of the old one. In these cases the model is
     /// written in place, as in C, and a failed write leaves an incomplete file:
     ///
-    /// - The path is a link, a device or a pipe, such as `/dev/stdout`. A link
-    ///   stays, and the file it points to gets the model.
-    /// - The folder does not allow a new file.
+    /// - The path is a symbolic link, a device or a pipe, such as `/dev/stdout`.
+    ///   The link stays, and the file it points to gets the model.
+    /// - The file has other names (hard links). All names show the new model.
+    ///   This needs Unix. On other systems the other names keep the old model.
+    /// - The system refuses the new file, its permissions or its new name, for
+    ///   example in a folder without write permission or at a mount point.
     ///
     /// # Errors
     ///
@@ -51,12 +53,12 @@ impl Model {
             action: "write the model file",
             source,
         };
-        replace_file(path.as_ref(), |file| {
+        let write = |file: &File| {
             let mut output = BufWriter::new(file);
             self.write_text(&mut output)?;
             output.flush()
-        })
-        .map_err(failed)
+        };
+        replace_file(path.as_ref(), write, rename).map_err(failed)
     }
 
     /// Return the text that [`Model::save`] writes.
@@ -263,16 +265,23 @@ impl Model {
 }
 
 /// Write a file so that its name never shows an incomplete one.
-fn replace_file(path: &Path, write: impl FnOnce(&File) -> io::Result<()>) -> io::Result<()> {
-    // This call does not follow a link, so a link is not a file here.
+///
+/// `rename` is the function below, or another one in a test.
+fn replace_file(
+    path: &Path,
+    write: impl Fn(&File) -> io::Result<()>,
+    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let in_place = || write(&File::create(path)?);
+    // This call does not follow a symbolic link, so such a link is not a file here.
     let permissions = match fs::symlink_metadata(path) {
-        Ok(old) if old.is_file() => {
+        Ok(old) if old.is_file() && !has_other_names(&old) => {
             // A file that refuses writing must also refuse a replacement.
             OpenOptions::new().write(true).open(path)?;
             Some(old.permissions())
         }
         Err(error) if error.kind() == ErrorKind::NotFound => None,
-        _ => return write(&File::create(path)?),
+        _ => return in_place(),
     };
     let (file, temporary) = match temporary_file(path) {
         Err(error)
@@ -281,34 +290,49 @@ fn replace_file(path: &Path, write: impl FnOnce(&File) -> io::Result<()>) -> io:
                 ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
             ) =>
         {
-            return write(&File::create(path)?);
+            return in_place();
         }
         result => result?,
     };
-    let result = write(&file)
-        .and_then(|()| permissions.map_or(Ok(()), |old| file.set_permissions(old)))
-        .and_then(|()| file.sync_all());
+    let written = write(&file).and_then(|()| file.sync_all());
+    let ready = permissions.is_none_or(|old| file.set_permissions(old).is_ok());
     drop(file);
-    let result = result.and_then(|()| fs::rename(&temporary, path));
-    if result.is_err() {
-        // The first error is the one to report.
+    let renamed = written.map(|()| ready && rename(&temporary, path).is_ok());
+    if !matches!(renamed, Ok(true)) {
+        // The error of the write is the one to report.
         let _ = fs::remove_file(&temporary);
     }
-    result
+    // For example, the system refuses a new file at a mount point.
+    if renamed? { Ok(()) } else { in_place() }
+}
+
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
+/// Tell if the file has more than one name (hard links).
+#[cfg(unix)]
+fn has_other_names(file: &fs::Metadata) -> bool {
+    std::os::unix::fs::MetadataExt::nlink(file) > 1
+}
+
+/// The standard library gives no link count for this system.
+#[cfg(not(unix))]
+fn has_other_names(_: &fs::Metadata) -> bool {
+    false
 }
 
 fn temporary_file(path: &Path) -> io::Result<(File, PathBuf)> {
+    // No process number: some systems have none. A name in use is skipped.
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     loop {
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
-        let name = format!(".liblinear-{}-{number}.tmp", process::id());
-        let temporary = path.with_file_name(name);
+        let temporary = path.with_file_name(format!(".liblinear-{number}.tmp"));
         match OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&temporary)
         {
-            // A stopped process with the same number can leave a file.
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
             result => return result.map(|file| (file, temporary)),
         }
@@ -360,9 +384,9 @@ fn size_error() -> Error {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "The tests use their own folder")]
 
-    use super::{replace_file, temporary_file};
+    use super::{rename, replace_file, temporary_file};
     use std::{
-        fs,
+        fs::{self, File},
         io::{Error, ErrorKind, Write},
         path::PathBuf,
         process,
@@ -382,29 +406,55 @@ mod tests {
             if let Some(old) = old {
                 fs::write(&path, old).unwrap();
             }
-            let result = replace_file(&path, |mut file| {
+            let write = |mut file: &File| {
                 file.write_all(b"half")?;
                 Err(Error::other("full"))
-            });
+            };
+            let result = replace_file(&path, write, rename);
             assert_eq!(result.unwrap_err().to_string(), "full");
             assert_eq!(fs::read_to_string(&path).ok().as_deref(), old);
             assert_eq!(fs::read_dir(&folder).unwrap().count(), old.iter().count());
         }
-        replace_file(&path, |mut file| file.write_all(b"new")).unwrap();
+        replace_file(&path, |mut file| file.write_all(b"new"), rename).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
+    fn a_refused_new_name_is_written_in_place() {
+        let folder = folder("mount");
+        let path = folder.join("model");
+        let refuse = |_: &std::path::Path, _: &std::path::Path| Err(ErrorKind::ResourceBusy.into());
+        for text in ["one", "two"] {
+            replace_file(&path, |mut file| file.write_all(text.as_bytes()), refuse).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn all_names_of_a_file_show_the_new_model() {
+        let folder = folder("names");
+        let (path, other) = (folder.join("model"), folder.join("other"));
+        fs::write(&path, "old").unwrap();
+        fs::hard_link(&path, &other).unwrap();
+        replace_file(&path, |mut file| file.write_all(b"new"), rename).unwrap();
+        assert_eq!(fs::read_to_string(&other).unwrap(), "new");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_missing_folder_is_an_error() {
         let path = folder("missing").join("none").join("model");
-        let error = replace_file(&path, |_| Ok(())).unwrap_err();
+        let error = replace_file(&path, |_| Ok(()), rename).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::NotFound);
     }
 
     #[test]
-    fn files_of_a_stopped_process_are_skipped() {
+    fn names_in_use_are_skipped() {
         let folder = folder("left");
         let path = folder.join("model");
         let (_, first) = temporary_file(&path).unwrap();
@@ -431,7 +481,7 @@ mod tests {
         fs::write(&path, "old").unwrap();
         // The root user can still make files here, and takes the usual way.
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
-        replace_file(&path, |mut file| file.write_all(b"new")).unwrap();
+        replace_file(&path, |mut file| file.write_all(b"new"), rename).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
         fs::remove_dir_all(folder).unwrap();
@@ -447,7 +497,7 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         symlink(&path, &link).unwrap();
         for (target, text) in [(&path, "one"), (&link, "two")] {
-            replace_file(target, |mut file| file.write_all(text.as_bytes())).unwrap();
+            replace_file(target, |mut file| file.write_all(text.as_bytes()), rename).unwrap();
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o640);

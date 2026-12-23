@@ -371,6 +371,8 @@ impl Model {
     /// # Errors
     ///
     /// Returns an error for a model of another solver.
+    /// Returns an error if a model with more than two classes gives minus
+    /// infinity for all scores of a row, because the ratios are then unknown.
     /// Returns the same row errors as [`Model::decision_values`].
     ///
     /// ```
@@ -401,6 +403,12 @@ impl Model {
                     // Far below zero, the logistic function is the exponential.
                     // The largest score as unit keeps one value at 1.
                     let largest = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    if largest == f64::NEG_INFINITY {
+                        return Err(Error::input(
+                            0,
+                            "All scores of a row are minus infinity. Scale the features or the weights.",
+                        ));
+                    }
                     for (value, score) in values.iter_mut().zip(&scores) {
                         *value = (score - largest).exp();
                     }
