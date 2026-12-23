@@ -237,6 +237,17 @@ def make_entry(rng: random.Random) -> Entry:
     }
 
 
+def every_fold_trains(entry: Entry) -> bool:
+    """Say if more rows count than one fold can hold out."""
+    options = cast("list[str]", entry["options"])
+    if "-v" not in options:
+        return True
+    weights = str(entry["weights"]).split()
+    folds = int(options[options.index("-v") + 1])
+    largest_fold = -(-len(weights) // folds)
+    return sum(weight != "0" for weight in weights) > largest_fold
+
+
 def largest_feature(entry: Entry) -> float:
     pairs = [pair for pair in str(entry["data"]).split() if ":" in pair]
     return max(abs(float(pair.split(":")[1])) for pair in pairs)
@@ -252,12 +263,16 @@ def run(folder: Path, program: Path, entry: Entry, weighted: bool = True) -> Ent
     # The changed copy does not free its new arrays.
     done = subprocess.run(
         [program, *extra, *options, "data", "model"],
-        cwd=folder, env=ENV | {"ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, text=True, check=False,
+        cwd=folder, env=ENV | {"ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, check=False,
     )
     if done.returncode != 0:
-        sys.exit(f"{program.name} refused {options}: {done.stderr}")
+        sys.exit(f"{program.name} refused {options}: {done.stderr.decode()}")
     model = folder / "model"
-    return {"output": done.stdout, "model": model.read_text() if model.exists() else None}
+    # Text mode would hide a difference in line ends.
+    return {
+        "output": done.stdout.decode(),
+        "model": model.read_bytes().decode() if model.exists() else None,
+    }
 
 
 def main() -> None:
@@ -281,7 +296,12 @@ def main() -> None:
     if {entry["solver"] for entry in entries} != SOLVERS:
         sys.exit("The saved runs do not use every solver.")
     rng = random.Random(args.seed)
-    fresh = [make_entry(rng) for _ in range(args.count)]
+    fresh: list[Entry] = []
+    while len(fresh) < args.count:
+        entry = make_entry(rng)
+        # Rust refuses a fold without training rows. C trains on nothing.
+        if every_fold_trains(entry):
+            fresh.append(entry)
     subprocess.run(["cargo", "build", "--release", "--locked", "--bins"], cwd=ROOT, check=True)
     rust = ROOT / "target/release/liblinear-train"
     builds = {"O0": ["-O0"], "O2": ["-O2"], "sanitizer": SANITIZE}

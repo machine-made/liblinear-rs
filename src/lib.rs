@@ -80,6 +80,7 @@
 //! ```
 
 pub(crate) mod blas;
+pub mod calibration;
 #[doc(hidden)]
 pub mod cli;
 mod columns;
@@ -106,6 +107,7 @@ pub mod select;
 pub mod train;
 mod tron;
 
+pub use calibration::{Calibration, calibrate};
 pub use error::Error;
 pub use libsvm::{parse_libsvm, read_libsvm};
 pub use model::Model;

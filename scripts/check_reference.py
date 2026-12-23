@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOLVERS = {0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 21}
+LIBSVM_NOTICE_SHA256 = "57ebc1c49b9e177ef1f20f785bd4b5dca0ff64d21516c0899d2805fe42decd34"
 ENV = dict(os.environ, RAYON_NUM_THREADS="2", CARGO_BUILD_JOBS="2", LC_ALL="C")
 SOURCES = [
     "reference/driver/ref_driver.cpp",
@@ -105,10 +106,14 @@ def check_source():
             (vendor / name).is_file() and digest(vendor / name) == sha,
             f"The source hash differs: {name}",
         )
+    # The file holds the LIBLINEAR notice and then the LIBSVM notice. Both must
+    # have equal bytes: the first as in vendor, the second as saved here.
+    notices = (ROOT / "THIRD-PARTY-NOTICES").read_bytes()
+    first = (vendor / "COPYRIGHT").read_bytes()
+    require(notices.startswith(first), "The copyright copy differs.")
     require(
-        (ROOT / "THIRD-PARTY-NOTICES").read_bytes()
-        == (vendor / "COPYRIGHT").read_bytes(),
-        "The copyright copy differs.",
+        hashlib.sha256(notices.removeprefix(first)).hexdigest() == LIBSVM_NOTICE_SHA256,
+        "The LIBSVM notice differs.",
     )
 
 

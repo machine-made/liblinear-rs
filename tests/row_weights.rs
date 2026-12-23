@@ -13,7 +13,13 @@ use liblinear::{
     parse_libsvm, train, train_with_row_weights,
 };
 use serde_json::Value;
-use std::{collections::BTreeSet, fs, num::NonZeroUsize, path::Path, process::Command};
+use std::{
+    collections::BTreeSet,
+    fs,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const ONE: NonZeroUsize = NonZeroUsize::MIN;
 const TRAIN: &str = env!("CARGO_BIN_EXE_liblinear-train");
@@ -30,6 +36,15 @@ fn same_model(left: &Model, right: &Model) {
         bits(&right.decision_values.concat())
     );
     assert_eq!(left.predictions, right.predictions);
+}
+
+/// Make an empty folder that no other test run uses.
+fn new_folder(name: &str) -> PathBuf {
+    let name = format!("{name}-{}", std::process::id());
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    folder
 }
 
 fn saved() -> Vec<Value> {
@@ -71,8 +86,7 @@ fn weighted_solvers() -> impl Iterator<Item = SolverType> {
 
 #[test]
 fn commands_write_the_results_of_the_changed_c_source() {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("row-weights");
-    let _ = fs::remove_dir_all(&folder);
+    let folder = new_folder("row-weights");
     let entries = saved();
     assert_eq!(entries.len(), 40);
     let mut solvers = BTreeSet::new();
@@ -96,6 +110,7 @@ fn commands_write_the_results_of_the_changed_c_source() {
         solvers.insert(entry["solver"].as_i64().unwrap());
     }
     assert_eq!(solvers.len(), 11);
+    fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -207,6 +222,10 @@ fn a_weight_of_three_acts_as_three_copies() {
         let weighted = train_with_row_weights(&problem, &parameter, &weights).unwrap();
         let copied = train(&repeated, &parameter).unwrap();
         let plain = train(&problem, &parameter).unwrap();
+        // The largest difference below ignores NaN.
+        for model in [&weighted, &copied, &plain] {
+            assert!(model.weights.iter().all(|v| v.is_finite()), "{solver:?}");
+        }
         let distance = |left: &Model| {
             let pairs = left.weights.iter().zip(&copied.weights);
             pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
@@ -281,9 +300,30 @@ fn wrong_weights_are_errors() {
 }
 
 #[test]
+fn a_model_that_is_not_finite_is_an_error() {
+    let problem = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", -1.0).unwrap();
+    let parameter = Parameter::new(SolverType::L2rLrDual);
+    // The first dual value of solver 7 is a thousandth of the cost, here 0.
+    let weights = [1.0, 1.0, f64::from_bits(1), 1.0];
+    let error = train_with_row_weights(&problem, &parameter, &weights).unwrap_err();
+    let start = "The model weights are not finite.";
+    assert!(error.to_string().starts_with(start), "{error}");
+    let error = cross_validation_with_row_weights(&problem, &parameter, &weights, 4, ONE);
+    assert!(error.unwrap_err().to_string().starts_with(start));
+    // C gives the same model for a C this small, without row weights.
+    let small = Parameter {
+        c: 1e-322,
+        ..parameter
+    };
+    let error = train(&problem, &small).unwrap_err();
+    assert!(error.to_string().starts_with(start), "{error}");
+    let error = cross_validation(&problem, &small, 4).unwrap_err();
+    assert!(error.to_string().starts_with(start), "{error}");
+}
+
+#[test]
 fn the_command_explains_wrong_weight_files() {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("row-weight-errors");
-    fs::create_dir_all(&folder).unwrap();
+    let folder = new_folder("row-weight-errors");
     fs::write(folder.join("data"), "1 1:1\n-1 1:-1\n").unwrap();
     fs::write(folder.join("good"), "1\n 2.5\r\n").unwrap();
     fs::write(folder.join("empty-line"), "1\n\n2\n").unwrap();
@@ -317,4 +357,5 @@ fn the_command_explains_wrong_weight_files() {
         let error = String::from_utf8(done.stderr).unwrap();
         assert!(error.starts_with(message), "{arguments:?}: {error}");
     }
+    fs::remove_dir_all(folder).unwrap();
 }

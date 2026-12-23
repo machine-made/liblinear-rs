@@ -106,6 +106,25 @@ A weight multiplies C for its row. With all weights at 1, the result has the
 same bits as `train`. `cross_validation_with_row_weights` and the option
 `-W file` of `liblinear-train` take the same weights.
 
+Get probabilities from a support vector solver. This is not in the C library,
+which gives them only for logistic regression:
+
+```rust
+use liblinear::{Parameter, SolverType, calibrate, parse_libsvm, train};
+
+let data = parse_libsvm("+1 1:3\n-1 1:-2\n+1 1:-1\n-1 1:1\n+1 1:2\n-1 1:-3\n", 1.0)?;
+let parameter = Parameter::new(SolverType::L2rL2lossSvcDual);
+let model = train(&data, &parameter)?;
+let calibration = calibrate(&data, &parameter, 3, std::num::NonZeroUsize::MIN)?;
+let probabilities = calibration.predict_probability(&model, &data)?;
+assert_eq!(probabilities.len(), 6);
+# Ok::<(), liblinear::Error>(())
+```
+
+`calibrate` trains one more model for each fold. Solvers 1, 2 and 5 give good
+values. With three classes or more, solver 3 gives poor ones: see
+[CONTRACT.md](CONTRACT.md).
+
 ### Commands
 
 `liblinear-train` and `liblinear-predict` take the options of the C commands
@@ -131,8 +150,8 @@ Things to know:
   `Model::decision_values` score another `Problem`.
 - `Error` names the failed check and the correction.
 - Results are the same on every run and every thread count on one CPU type.
-  Only `cross_validation_with_threads`, `cross_validation_with_row_weights` and
-  `find_parameters_with_threads` start threads.
+  Only `cross_validation_with_threads`, `cross_validation_with_row_weights`,
+  `find_parameters_with_threads` and `calibrate` start threads.
 
 [CONTRACT.md](CONTRACT.md) lists the units, shapes, error rules and the
 source map for every solver.

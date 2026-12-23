@@ -85,6 +85,10 @@ name = "row_weights"
 path = "tests/row_weights.rs"
 
 [[test]]
+name = "calibration"
+path = "tests/calibration.rs"
+
+[[test]]
 name = "libm"
 path = "tests/libm.rs"
 

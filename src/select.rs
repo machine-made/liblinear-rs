@@ -409,16 +409,20 @@ fn first_p_step(start_p: Option<f64>, largest_p: f64) -> u32 {
 /// One group of held-out rows. All other rows train the model.
 ///
 /// It holds places in the problem and not copies, so many folds need little memory.
-struct Fold<'a> {
-    problem: &'a Problem,
-    row_weights: Option<&'a [f64]>,
-    before: &'a [usize],
-    held_out: &'a [usize],
-    after: &'a [usize],
+pub(crate) struct Fold<'a> {
+    pub(crate) problem: &'a Problem,
+    pub(crate) row_weights: Option<&'a [f64]>,
+    pub(crate) before: &'a [usize],
+    pub(crate) held_out: &'a [usize],
+    pub(crate) after: &'a [usize],
 }
 
 impl Fold<'_> {
-    fn fit(&self, parameter: &Parameter, next: &mut dyn FnMut() -> u32) -> Result<Model, Error> {
+    pub(crate) fn fit(
+        &self,
+        parameter: &Parameter,
+        next: &mut dyn FnMut() -> u32,
+    ) -> Result<Model, Error> {
         let mut labels = Vec::with_capacity(self.problem.rows.len());
         let mut rows = Vec::with_capacity(self.problem.rows.len());
         for &index in self.before.iter().chain(self.after) {
@@ -443,13 +447,20 @@ impl Fold<'_> {
         fit(&data, parameter, next)
     }
 
-    fn predict(&self, model: &Model) -> Result<Vec<f64>, Error> {
-        let rows: Vec<&[Feature]> = self
-            .held_out
+    fn held_out_rows(&self) -> Result<Vec<&[Feature]>, Error> {
+        self.held_out
             .iter()
             .map(|&index| Ok(get(&self.problem.rows, index)?.as_slice()))
-            .collect::<Result<_, Error>>()?;
-        model.predict_rows(rows.into_iter())
+            .collect()
+    }
+
+    fn predict(&self, model: &Model) -> Result<Vec<f64>, Error> {
+        model.predict_rows(self.held_out_rows()?.into_iter())
+    }
+
+    /// Return the decision values of the held-out rows.
+    pub(crate) fn scores(&self, model: &Model) -> Result<Vec<Vec<f64>>, Error> {
+        model.scores(self.held_out_rows()?.into_iter())
     }
 
     /// Put the prediction for each held-out row at the place of that row.
@@ -471,7 +482,11 @@ fn get<T>(items: &[T], index: usize) -> Result<&T, Error> {
 }
 
 /// Return the row places in the random order of C.
-fn random_order(count: usize, folds: usize, stream: &mut GlibcRand) -> Result<Vec<usize>, Error> {
+pub(crate) fn random_order(
+    count: usize,
+    folds: usize,
+    stream: &mut GlibcRand,
+) -> Result<Vec<usize>, Error> {
     if folds < 2 || count < 2 {
         return Err(Error::input(0, "Use at least two folds and two data rows."));
     }
