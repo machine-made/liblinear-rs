@@ -14,8 +14,11 @@ mise run check
 ```
 
 The `check` job of the workflow runs this command too, so both have the same
-steps. The comparison with the C source needs `g++` 13.3 and glibc 2.39, as on
-Ubuntu 24.04. Newer versions give other bits.
+steps. The saved C results were made with `g++` 13.3 and glibc 2.39, as on Ubuntu
+24.04. Other machines can give other bits. Two causes are known: a `g++` that uses
+FMA instructions by default, and a processor for which glibc picks another `exp` or
+`log`. In that case, run the gate on Ubuntu 24.04 and a processor with FMA. Do not
+change the saved results.
 The task stops at the first failure. The `msrv` job stays on CI only.
 
 ## Port code

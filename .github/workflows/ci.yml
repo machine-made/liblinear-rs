@@ -17,7 +17,8 @@ env:
 jobs:
   check:
     # The saved C results come from g++ 13.3.0 and glibc 2.39, the versions of
-    # Ubuntu 24.04. A build with newer versions gives other bits.
+    # Ubuntu 24.04. Other machines can give other bits: on GitHub's Ubuntu 26.04
+    # machines, plain g++ 15 already uses FMA instructions.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,6 +32,12 @@ jobs:
           components: rustfmt, clippy
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - run: cargo install --locked cargo-nextest cargo-deny cargo-semver-checks
+      - name: Show what the C results depend on
+        run: |
+          g++ --version
+          g++ -O2 -Q --help=target | grep -E '^ +-m(arch=|fma ) '
+          ldd --version
+          lscpu | grep 'Model name'
       - name: Run the local gate
         env:
           # A pull request compares with its base, a push with the commit before.
@@ -51,33 +58,3 @@ jobs:
           rustup toolchain install "$version" --profile minimal
           cargo "+$version" --version
           cargo "+$version" test --locked --all-features
-
-  # Temporary: finds out why g++ 15 gives other bits on Ubuntu 26.04 runners.
-  reference:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Compare the C program with the saved results
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          env | grep -iE 'flag|gcc|cpath|library_path|compiler' || true
-          dpkg -l | grep -E ' (g\+\+-1[345]|gcc-1[345]|cpp-1[345]|libc6|libc6-dev|binutils|libstdc\+\+6) ' | awk '{print "PKG",$2,$3}'
-          t="$RUNNER_TEMP"; blas="$(ls vendor/liblinear/blas/*.c)"
-          try() { # label, then the object files
-            g++-15 "${@:2}" -o "$t/driver"; bad=""
-            for case in reference/corpus/s00_*.txt; do
-              "$t/driver" "$case" "$t/out.json" > /dev/null
-              cmp -s "$t/out.json" "reference/golden/O2/$(basename "$case" .txt).json" || bad="$bad $(basename "$case" .txt)"
-            done; echo "RESULT $1 differs:$(wc -w <<< "$bad")"
-          }
-          for l in 0 1 2; do for f in reference/driver/ref_driver.cpp vendor/liblinear/linear.cpp vendor/liblinear/newton.cpp $blas; do
-            g++-15 -std=c++11 -O$l -Ivendor/liblinear -c "$f" -o "$t/$(basename "$f").$l.o"; done; done
-          names="ref_driver.cpp linear.cpp newton.cpp daxpy.c ddot.c dnrm2.c dscal.c"
-          try "all O1" $(for n in $names; do echo "$t/$n.1.o"; done)
-          for one in $names; do try "O2, but $one O0" $(for n in $names; do [ $n = $one ] && echo "$t/$n.0.o" || echo "$t/$n.2.o"; done); done
-          for flag in -fno-tree-vectorize -fno-tree-slp-vectorize -fno-tree-loop-vectorize -ffp-contract=off -fno-builtin -fno-tree-reassoc -fno-ipa-cp -fno-inline -fexcess-precision=standard; do
-            try "O2 $flag" -std=c++11 -O2 $flag -Ivendor/liblinear reference/driver/ref_driver.cpp vendor/liblinear/linear.cpp vendor/liblinear/newton.cpp $blas
-          done
-          for n in $names; do echo "OBJ $n $(gzip -9c "$t/$n.2.o" | base64 -w0)"; done
