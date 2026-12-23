@@ -10,14 +10,15 @@ use std::{
     fmt::Write as _,
     fs::File,
     io::{self, BufWriter, Write},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::ExitCode,
     str::FromStr,
 };
 
 use crate::{
-    Error, Model, Parameter, ParameterSearch, Problem, SolverType, cross_validation,
-    find_parameters, format::general, read_libsvm, select::matches, train,
+    Error, Model, Parameter, ParameterSearch, Problem, SolverType, cross_validation_with_threads,
+    find_parameters_with_threads, format::general, read_libsvm, select::matches, train,
 };
 
 const TRAIN_HELP: &str = "\
@@ -55,6 +56,8 @@ Options:
   -C           search the best C for solver 0 or 2, or C and p for solver 11;
                write no model
   -q           do not print the search steps
+  --threads n  use n threads for -v and -C with solver 0, 2 or 11 (default 1);
+               the results are the same for any n
   --json       print the result as one JSON line
   -h, --help   print this text
   --version    print the version
@@ -83,6 +86,8 @@ Example:
 
 /// Why a command stopped.
 enum Stop {
+    Help,
+    Version,
     Usage(String),
     Failed(Error),
     Output(io::Error),
@@ -138,31 +143,28 @@ fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let has = |names: &[&str]| {
-        arguments
-            .iter()
-            .any(|argument| names.iter().any(|name| argument == name))
+    let result = command(arguments, out, err);
+    let mut fail = |message: &str| {
+        // No channel is left if the error stream fails.
+        let _ = writeln!(err, "ERROR: {message}");
+        ExitCode::FAILURE
     };
-    let result = if has(&["-h", "--help"]) {
-        out.write_all(help.as_bytes()).map_err(Stop::Output)
-    } else if has(&["--version"]) {
-        writeln!(out, "{name} {}", env!("CARGO_PKG_VERSION")).map_err(Stop::Output)
-    } else {
-        command(arguments, out, err)
-    };
-    let message = match result.and_then(|()| out.flush().map_err(Stop::Output)) {
-        Ok(()) => return ExitCode::SUCCESS,
-        Err(Stop::Usage(message)) => format!("{message}\nRun {name} --help for the options."),
-        Err(Stop::Failed(error)) => error.to_string(),
-        // The reader of a pipe can stop early. That is not a failure to report.
-        Err(Stop::Output(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
-            return ExitCode::FAILURE;
+    let written = match result {
+        Ok(()) => Ok(()),
+        Err(Stop::Help) => out.write_all(help.as_bytes()),
+        Err(Stop::Version) => writeln!(out, "{name} {}", env!("CARGO_PKG_VERSION")),
+        Err(Stop::Output(error)) => Err(error),
+        Err(Stop::Usage(message)) => {
+            return fail(&format!("{message}\nRun {name} --help for the options."));
         }
-        Err(Stop::Output(error)) => format!("Cannot write the output. ({error})"),
+        Err(Stop::Failed(error)) => return fail(&error.to_string()),
     };
-    // No channel is left if the error stream fails.
-    let _ = writeln!(err, "ERROR: {message}");
-    ExitCode::FAILURE
+    match written.and_then(|()| out.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        // The reader of a pipe can stop early. That is not a failure to report.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::FAILURE,
+        Err(error) => fail(&format!("Cannot write the output. ({error})")),
+    }
 }
 
 /// Walk through options. The first word without a dash ends them.
@@ -211,6 +213,7 @@ struct TrainOptions {
     search: bool,
     quiet: bool,
     json: bool,
+    threads: NonZeroUsize,
     data: PathBuf,
     model: PathBuf,
 }
@@ -228,6 +231,7 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
         search: false,
         quiet: false,
         json: false,
+        threads: NonZeroUsize::MIN,
         data: PathBuf::new(),
         model: PathBuf::new(),
     };
@@ -245,6 +249,9 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
             "-C" => result.search = true,
             "-R" => result.parameter.regularize_bias = false,
             "-q" => result.quiet = true,
+            "--threads" => result.threads = options.value(option)?,
+            "-h" | "--help" => return Err(Stop::Help),
+            "--version" => return Err(Stop::Version),
             "--json" => result.json = true,
             _ => {
                 let label = option
@@ -312,7 +319,8 @@ fn train_command(
         return search(&problem, &options, folds, out);
     }
     if options.folds.is_some() {
-        let targets = cross_validation(&problem, &options.parameter, folds)?;
+        let targets =
+            cross_validation_with_threads(&problem, &options.parameter, folds, options.threads)?;
         return report_folds(&problem, &options, &targets, out);
     }
     let model = train(&problem, &options.parameter)?;
@@ -361,12 +369,13 @@ fn search(
 ) -> Result<(), Stop> {
     // C takes a start value of zero or less as "not given".
     let given = |value: Option<f64>| value.filter(|value| *value > 0.0);
-    let best = find_parameters(
+    let best = find_parameters_with_threads(
         problem,
         &options.parameter,
         folds,
         given(options.c),
         given(options.p),
+        options.threads,
     )?;
     if options.json {
         writeln!(
@@ -487,6 +496,8 @@ fn predict_command(
                 }
             }
             "-q" => quiet = true,
+            "-h" | "--help" => return Err(Stop::Help),
+            "--version" => return Err(Stop::Version),
             "--json" => json = true,
             _ => return Err(unknown(option)),
         }

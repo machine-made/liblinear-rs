@@ -149,6 +149,14 @@ each call, as a new C process does. In cross-validation, one stream serves the
 row order and then all fits. `find_parameters` returns all steps, so a caller
 can draw the search.
 
+`cross_validation_with_threads` and `find_parameters_with_threads` share
+independent fits between threads and return the same bits as with one thread.
+Solvers 0, 2 and 11 draw no random numbers, so each fold is independent. For
+solver 11 each value of p is independent. One thread makes each
+sum over rows, in row order. The other solvers draw from one stream across the folds,
+so their cross-validation stays on one thread. Tests compare 1, 2, 3 and 32
+threads for the search, and 1 and 4 threads for cross-validation.
+
 ### Differences from C, on purpose
 
 | Input or output | C | Rust |
@@ -164,6 +172,8 @@ can draw the search.
 | `find_parameters`: another solver | No result | Error |
 | Commands: option value that is not a number | Read as 0 | Error |
 | Commands: solver progress during `train` | Printed without `-q` | Not printed |
+| Commands: text of warnings and errors | Its own | Other words, always on standard error |
+| `predict_probability`: not two classes, all probabilities too small for a number | NaN in the row | The limit of the ratios, which adds up to 1. An error if all scores are minus infinity |
 | `predict` without data rows | Prints `-nan%` | Error |
 
 ## Bounds errors

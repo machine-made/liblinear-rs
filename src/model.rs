@@ -364,12 +364,16 @@ impl Model {
     ///
     /// Classes follow the order of `labels`. Each row adds up to 1.
     /// Only the logistic regression solvers 0, 6 and 7 give probabilities.
-    /// With more than two classes, the values are the scaled one-class-against-rest
-    /// probabilities, as in C `predict_probability`.
+    /// Unless the model has two classes, the values are the scaled
+    /// one-class-against-rest probabilities, as in C `predict_probability`. If all
+    /// of them are too small for a number, C returns NaN. This method returns
+    /// their true ratios.
     ///
     /// # Errors
     ///
     /// Returns an error for a model of another solver.
+    /// Returns an error if a model with one label, or with more than two, gives
+    /// minus infinity for all scores of a row, because the ratios are then unknown.
     /// Returns the same row errors as [`Model::decision_values`].
     ///
     /// ```
@@ -387,6 +391,11 @@ impl Model {
         }
         let mut result = self.decision_values(problem)?;
         for values in &mut result {
+            let scores = if self.nr_class == 2 {
+                Vec::new()
+            } else {
+                values.clone()
+            };
             for value in values.iter_mut() {
                 *value = 1.0 / (1.0 + (-*value).exp());
             }
@@ -394,9 +403,21 @@ impl Model {
                 let first = first_score(values)?;
                 values.push(1.0 - first);
             } else {
-                let mut sum = 0.0;
-                for &value in values.iter() {
-                    sum += value;
+                let mut sum = add_up(values);
+                if sum == 0.0 {
+                    // Far below zero, the logistic function is the exponential.
+                    // The largest score as unit keeps one value at 1.
+                    let largest = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    if largest == f64::NEG_INFINITY {
+                        return Err(Error::input(
+                            0,
+                            "All scores of a row are minus infinity. Scale the features or the weights.",
+                        ));
+                    }
+                    for (value, score) in values.iter_mut().zip(&scores) {
+                        *value = (score - largest).exp();
+                    }
+                    sum = add_up(values);
                 }
                 for value in values {
                     *value /= sum;
@@ -472,6 +493,15 @@ impl Model {
         let start = index.checked_mul(columns)?;
         self.weights.get(start.checked_add(class)?).copied()
     }
+}
+
+// C adds from the first value to the last.
+fn add_up(values: &[f64]) -> f64 {
+    let mut sum = 0.0;
+    for &value in values {
+        sum += value;
+    }
+    sum
 }
 
 fn first_score(values: &[f64]) -> Result<f64, Error> {

@@ -86,6 +86,10 @@ assert_eq!(predicted, data.labels);
 # Ok::<(), liblinear::Error>(())
 ```
 
+`find_parameters_with_threads` does the same search on many threads and
+returns the same bits as the C search. Solvers 0 and 2 share the folds, and
+solver 11 shares its values of p, at most 20.
+
 ### Commands
 
 `liblinear-train` and `liblinear-predict` take the options of the C commands
@@ -111,7 +115,8 @@ Things to know:
   `Model::decision_values` score another `Problem`.
 - `Error` names the failed check and the correction.
 - Results are the same on every run and every thread count on one CPU type.
-  The crate uses no threads.
+  Only `cross_validation_with_threads` and `find_parameters_with_threads`
+  start threads.
 
 [CONTRACT.md](CONTRACT.md) lists the units, shapes, error rules and the
 source map for every solver.
@@ -180,6 +185,9 @@ python3 scripts/check_interface.py
 
 `check_interface.py` also needs g++. It builds the C source three times, once
 with the address and undefined-behaviour sanitizers.
+
+`python3 scripts/compare_commands.py --seed 1` compares the Rust commands with
+the C commands on 400 new random data sets. Another seed makes other data.
 
 `bash scripts/freeze_reference.sh` replaces the saved reference files. See
 [reference/BUILD.md](reference/BUILD.md) for the build record and

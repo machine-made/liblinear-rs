@@ -10,8 +10,14 @@
 //! # Ok::<(), liblinear::Error>(())
 //! ```
 
+use std::{
+    num::NonZeroUsize,
+    sync::{Mutex, PoisonError},
+};
+
 use crate::{
     Error, Feature, Model, Parameter, Problem, SolverType,
+    parallel::in_order,
     rand::GlibcRand,
     train::{Data, fit, validate},
 };
@@ -48,15 +54,65 @@ pub fn cross_validation(
     parameter: &Parameter,
     folds: usize,
 ) -> Result<Vec<f64>, Error> {
+    cross_validation_with_threads(problem, parameter, folds, NonZeroUsize::MIN)
+}
+
+/// Do [`cross_validation`] on up to `threads` threads, with the same result bits.
+///
+/// Solvers 0, 2 and 11 draw no random numbers, so their folds are independent.
+/// The other solvers continue one random stream from fold to fold. They run
+/// on one thread, because another order would change the results.
+///
+/// # Errors
+///
+/// Returns the same errors as [`cross_validation`].
+///
+/// ```
+/// use liblinear::{
+///     Parameter, SolverType, cross_validation, cross_validation_with_threads, parse_libsvm,
+/// };
+/// let data = parse_libsvm("+1 1:1\n-1 1:-1\n+1 1:2\n-1 1:-2\n", -1.0)?;
+/// let parameter = Parameter::new(SolverType::L2rLr);
+/// let threads = std::thread::available_parallelism()?;
+/// assert_eq!(
+///     cross_validation_with_threads(&data, &parameter, 4, threads)?,
+///     cross_validation(&data, &parameter, 4)?
+/// );
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn cross_validation_with_threads(
+    problem: &Problem,
+    parameter: &Parameter,
+    folds: usize,
+    threads: NonZeroUsize,
+) -> Result<Vec<f64>, Error> {
     validate(problem, parameter)?;
     let mut stream = GlibcRand::new(1)?;
-    let folds = split(problem, folds, &mut stream)?;
+    let order = random_order(problem.rows.len(), folds, &mut stream)?;
+    let folds = split(problem, &order, folds)?;
     let mut targets = vec![0.0; problem.rows.len()];
+    if draws_no_random_numbers(parameter.solver_type) {
+        let predictions = in_order(threads, folds.len(), |i| {
+            let fold = folds.get(i).ok_or_else(|| Error::index(i, folds.len()))?;
+            fold.predict(&fold.fit(parameter, &mut || 0)?)
+        })?;
+        for (fold, predictions) in folds.iter().zip(predictions) {
+            fold.store(predictions, &mut targets)?;
+        }
+        return Ok(targets);
+    }
     for fold in &folds {
-        let model = fit(&fold.data(problem), parameter, &mut || stream.next_u31())?;
-        fold.predict(&model, &mut targets)?;
+        let model = fold.fit(parameter, &mut || stream.next_u31())?;
+        fold.store(fold.predict(&model)?, &mut targets)?;
     }
     Ok(targets)
+}
+
+fn draws_no_random_numbers(solver: SolverType) -> bool {
+    matches!(
+        solver,
+        SolverType::L2rLr | SolverType::L2rL2lossSvc | SolverType::L2rL2lossSvr
+    )
 }
 
 /// The best parameters and all steps of a search.
@@ -153,6 +209,46 @@ pub fn find_parameters(
     start_c: Option<f64>,
     start_p: Option<f64>,
 ) -> Result<ParameterSearch, Error> {
+    find_parameters_with_threads(
+        problem,
+        parameter,
+        folds,
+        start_c,
+        start_p,
+        NonZeroUsize::MIN,
+    )
+}
+
+/// Do [`find_parameters`] on up to `threads` threads, with the same result bits.
+///
+/// Solvers 0 and 2 share the folds of each step, so more threads than folds
+/// do not help. Solver 11 shares its values of p, at most 20.
+///
+/// # Errors
+///
+/// Returns the same errors as [`find_parameters`].
+///
+/// ```
+/// use liblinear::{
+///     Parameter, SolverType, find_parameters, find_parameters_with_threads, parse_libsvm,
+/// };
+/// let data = parse_libsvm("+1 1:1\n-1 1:-1\n+1 1:2\n-1 1:-2\n", -1.0)?;
+/// let parameter = Parameter::new(SolverType::L2rLr);
+/// let threads = std::thread::available_parallelism()?;
+/// assert_eq!(
+///     find_parameters_with_threads(&data, &parameter, 2, None, None, threads)?,
+///     find_parameters(&data, &parameter, 2, None, None)?
+/// );
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn find_parameters_with_threads(
+    problem: &Problem,
+    parameter: &Parameter,
+    folds: usize,
+    start_c: Option<f64>,
+    start_p: Option<f64>,
+    threads: NonZeroUsize,
+) -> Result<ParameterSearch, Error> {
     let regression = match parameter.solver_type {
         SolverType::L2rLr | SolverType::L2rL2lossSvc => false,
         SolverType::L2rL2lossSvr => true,
@@ -174,16 +270,24 @@ pub fn find_parameters(
         ));
     }
     // The search supplies the initial weights.
-    let mut trial = Parameter {
+    let trial = Parameter {
         init_sol: None,
         ..parameter.clone()
     };
     validate(problem, &trial)?;
     let mut stream = GlibcRand::new(1)?;
-    let folds = split(problem, folds, &mut stream)?;
+    let order = random_order(problem.rows.len(), folds, &mut stream)?;
+    let folds = split(problem, &order, folds)?;
     if !regression {
         let start = start_c.unwrap_or_else(|| smallest_c(problem, &trial));
-        let path = search_c(problem, &mut trial, &folds, start, LARGEST_C_CLASSIFICATION)?;
+        let path = search_c(
+            problem,
+            &trial,
+            &folds,
+            start,
+            LARGEST_C_CLASSIFICATION,
+            threads,
+        )?;
         // C keeps the first C with a score of zero if no label is correct.
         let mut best = SearchStep {
             c: path.steps.first().map_or(start, |step| step.c),
@@ -206,19 +310,25 @@ pub fn find_parameters(
         .iter()
         .fold(0.0_f64, |largest, label| largest.max(label.abs()));
     let mut best: Option<(f64, SearchStep)> = None;
-    let mut paths = Vec::new();
-    for i in (0..=first_p_step(start_p, largest_p)).rev() {
-        let p = f64::from(i) * largest_p / f64::from(P_STEPS);
-        trial.p = p;
+    let widths: Vec<f64> = (0..=first_p_step(start_p, largest_p))
+        .rev()
+        .map(|i| f64::from(i) * largest_p / f64::from(P_STEPS))
+        .collect();
+    let paths = in_order(threads, widths.len(), |i| {
+        let p = *widths.get(i).ok_or_else(|| Error::index(i, widths.len()))?;
+        let trial = Parameter { p, ..trial.clone() };
         let start = start_c.unwrap_or_else(|| smallest_c(problem, &trial));
-        let mut path = search_c(problem, &mut trial, &folds, start, LARGEST_C_REGRESSION)?;
+        let one = NonZeroUsize::MIN;
+        let mut path = search_c(problem, &trial, &folds, start, LARGEST_C_REGRESSION, one)?;
         path.p = Some(p);
+        Ok(path)
+    })?;
+    for (path, &p) in paths.iter().zip(&widths) {
         for step in &path.steps {
             if step.score < best.map_or(f64::INFINITY, |(_, best)| best.score) {
                 best = Some((p, *step));
             }
         }
-        paths.push(path);
     }
     let (p, step) = best.ok_or_else(|| {
         Error::input(
@@ -246,27 +356,44 @@ fn first_p_step(start_p: Option<f64>, largest_p: f64) -> u32 {
     })
 }
 
-/// One group of held-out rows and the rows to train on.
+/// One group of held-out rows. All other rows train the model.
+///
+/// It holds places in the problem and not copies, so many folds need little memory.
 struct Fold<'a> {
-    labels: Vec<f64>,
-    rows: Vec<&'a [Feature]>,
-    held_out: Vec<usize>,
-    held_out_rows: Vec<&'a [Feature]>,
+    problem: &'a Problem,
+    before: &'a [usize],
+    held_out: &'a [usize],
+    after: &'a [usize],
 }
 
-impl<'a> Fold<'a> {
-    fn data(&'a self, problem: &Problem) -> Data<'a> {
-        Data {
-            nr_feature: problem.nr_feature,
-            bias: problem.bias,
-            labels: &self.labels,
-            rows: &self.rows,
+impl Fold<'_> {
+    fn fit(&self, parameter: &Parameter, next: &mut dyn FnMut() -> u32) -> Result<Model, Error> {
+        let mut labels = Vec::with_capacity(self.problem.rows.len());
+        let mut rows = Vec::with_capacity(self.problem.rows.len());
+        for &index in self.before.iter().chain(self.after) {
+            labels.push(*get(&self.problem.labels, index)?);
+            rows.push(get(&self.problem.rows, index)?.as_slice());
         }
+        let data = Data {
+            nr_feature: self.problem.nr_feature,
+            bias: self.problem.bias,
+            labels: &labels,
+            rows: &rows,
+        };
+        fit(&data, parameter, next)
+    }
+
+    fn predict(&self, model: &Model) -> Result<Vec<f64>, Error> {
+        let rows: Vec<&[Feature]> = self
+            .held_out
+            .iter()
+            .map(|&index| Ok(get(&self.problem.rows, index)?.as_slice()))
+            .collect::<Result<_, Error>>()?;
+        model.predict_rows(rows.into_iter())
     }
 
     /// Put the prediction for each held-out row at the place of that row.
-    fn predict(&self, model: &Model, targets: &mut [f64]) -> Result<(), Error> {
-        let predictions = model.predict_rows(self.held_out_rows.iter().copied())?;
+    fn store(&self, predictions: Vec<f64>, targets: &mut [f64]) -> Result<(), Error> {
         let length = targets.len();
         for (&row, prediction) in self.held_out.iter().zip(predictions) {
             *targets
@@ -277,16 +404,17 @@ impl<'a> Fold<'a> {
     }
 }
 
-fn split<'a>(
-    problem: &'a Problem,
-    folds: usize,
-    stream: &mut GlibcRand,
-) -> Result<Vec<Fold<'a>>, Error> {
-    let count = problem.rows.len();
+fn get<T>(items: &[T], index: usize) -> Result<&T, Error> {
+    items
+        .get(index)
+        .ok_or_else(|| Error::index(index, items.len()))
+}
+
+/// Return the row places in the random order of C.
+fn random_order(count: usize, folds: usize, stream: &mut GlibcRand) -> Result<Vec<usize>, Error> {
     if folds < 2 || count < 2 {
         return Err(Error::input(0, "Use at least two folds and two data rows."));
     }
-    let folds = folds.min(count);
     let mut order: Vec<usize> = (0..count).collect();
     for i in 0..count {
         let left = count.checked_sub(i).ok_or_else(Error::overflow)?;
@@ -295,6 +423,16 @@ fn split<'a>(
             .ok_or_else(Error::overflow)?;
         order.swap(i, i.checked_add(step).ok_or_else(Error::overflow)?);
     }
+    Ok(order)
+}
+
+fn split<'a>(
+    problem: &'a Problem,
+    order: &'a [usize],
+    folds: usize,
+) -> Result<Vec<Fold<'a>>, Error> {
+    let count = order.len();
+    let folds = folds.min(count);
     let start = |i: usize| {
         i.checked_mul(count)
             .and_then(|product| product.checked_div(folds))
@@ -303,31 +441,15 @@ fn split<'a>(
     (0..folds)
         .map(|i| {
             let (begin, end) = (start(i)?, start(i.saturating_add(1))?);
-            let mut fold = Fold {
-                labels: Vec::with_capacity(count),
-                rows: Vec::with_capacity(count),
-                held_out: Vec::new(),
-                held_out_rows: Vec::new(),
-            };
-            for (place, &index) in order.iter().enumerate() {
-                let row = problem
-                    .rows
-                    .get(index)
-                    .ok_or_else(|| Error::index(index, count))?;
-                if (begin..end).contains(&place) {
-                    fold.held_out.push(index);
-                    fold.held_out_rows.push(row);
-                } else {
-                    fold.rows.push(row);
-                    fold.labels.push(
-                        *problem
-                            .labels
-                            .get(index)
-                            .ok_or_else(|| Error::index(index, count))?,
-                    );
-                }
-            }
-            Ok(fold)
+            let outside = || Error::index(end, count);
+            let (front, after) = order.split_at_checked(end).ok_or_else(outside)?;
+            let (before, held_out) = front.split_at_checked(begin).ok_or_else(outside)?;
+            Ok(Fold {
+                problem,
+                before,
+                held_out,
+                after,
+            })
         })
         .collect()
 }
@@ -368,10 +490,11 @@ fn smallest_c(problem: &Problem, parameter: &Parameter) -> f64 {
 /// `find_parameter_C`: double C until the weights stop changing.
 fn search_c(
     problem: &Problem,
-    trial: &mut Parameter,
+    parameter: &Parameter,
     folds: &[Fold<'_>],
     start: f64,
     largest: f64,
+    threads: NonZeroUsize,
 ) -> Result<SearchPath, Error> {
     let mut c = start.min(largest);
     if c.is_nan() || c <= 0.0 {
@@ -381,29 +504,42 @@ fn search_c(
         ));
     }
     let mut targets = vec![0.0; problem.rows.len()];
-    let mut previous: Vec<Option<Vec<f64>>> = vec![None; folds.len()];
+    // One job uses each entry, so no thread waits for a lock.
+    let previous: Vec<Mutex<Option<Vec<f64>>>> = folds.iter().map(|_| Mutex::default()).collect();
     let mut unchanged = 0_u32;
     let mut steps = Vec::new();
     while c <= largest {
-        trial.c = c;
-        let mut changed = false;
-        for (fold, weights) in folds.iter().zip(&mut previous) {
-            trial.init_sol = weights.take();
+        let fits = in_order(threads, folds.len(), |i| {
+            let (Some(fold), Some(weights)) = (folds.get(i), previous.get(i)) else {
+                return Err(Error::index(i, folds.len()));
+            };
+            let mut weights = weights.lock().unwrap_or_else(PoisonError::into_inner);
+            let trial = Parameter {
+                c,
+                init_sol: weights.take(),
+                ..parameter.clone()
+            };
             // The primal solvers of the search do not draw random numbers.
-            let model = fit(&fold.data(problem), trial, &mut || 0)?;
-            fold.predict(&model, &mut targets)?;
-            if let Some(old) = &trial.init_sol {
+            let model = fold.fit(&trial, &mut || 0)?;
+            let predictions = fold.predict(&model)?;
+            let changed = trial.init_sol.is_some_and(|old| {
                 let mut difference = 0.0;
-                for (new, old) in model.weights.iter().zip(old) {
+                for (new, old) in model.weights.iter().zip(&old) {
                     difference += (new - old) * (new - old);
                 }
-                changed |= difference.sqrt() > 1e-15;
-            }
+                difference.sqrt() > 1e-15
+            });
             *weights = Some(model.weights);
+            Ok((predictions, changed))
+        })?;
+        let mut changed = false;
+        for (fold, (predictions, fold_changed)) in folds.iter().zip(fits) {
+            fold.store(predictions, &mut targets)?;
+            changed |= fold_changed;
         }
         steps.push(SearchStep {
             c,
-            score: score(trial.solver_type, &targets, &problem.labels),
+            score: score(parameter.solver_type, &targets, &problem.labels),
         });
         // C counts the first step as unchanged too, because it has no old weights.
         unchanged = if changed {
@@ -416,7 +552,6 @@ fn search_c(
         }
         c *= 2.0;
     }
-    trial.init_sol = None;
     Ok(SearchPath {
         p: None,
         steps,

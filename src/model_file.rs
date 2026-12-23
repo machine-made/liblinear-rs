@@ -6,8 +6,7 @@
 
 use std::{
     fmt::Write as _,
-    fs::{self, File},
-    io::{BufWriter, Write},
+    fs,
     path::Path,
     str::{FromStr, SplitAsciiWhitespace},
 };
@@ -19,6 +18,10 @@ impl Model {
     ///
     /// The file holds the solver, the labels, the bias, rho and the weights.
     /// It does not hold the training options or the training scores.
+    ///
+    /// An existing file is written in place, as in C. It keeps its owner, its
+    /// permissions and its links. If a write fails, the file is incomplete. To
+    /// keep the old model in that case, save to a new name and rename the file.
     ///
     /// # Errors
     ///
@@ -35,14 +38,12 @@ impl Model {
     /// # Ok::<(), liblinear::Error>(())
     /// ```
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        self.check_shape()?;
-        let failed = |source| Error::File {
+        // The text is complete before the file opens, so a bad model leaves the file.
+        let text = self.to_text()?;
+        fs::write(path, text).map_err(|source| Error::File {
             action: "write the model file",
             source,
-        };
-        let mut output = BufWriter::new(File::create(path).map_err(failed)?);
-        self.write_text(&mut output).map_err(failed)?;
-        output.flush().map_err(failed)
+        })
     }
 
     /// Return the text that [`Model::save`] writes.
@@ -187,17 +188,6 @@ impl Model {
         }
         text.push_str("w\n");
         text
-    }
-
-    fn write_text(&self, output: &mut impl Write) -> std::io::Result<()> {
-        output.write_all(self.header().as_bytes())?;
-        let mut line = String::new();
-        for row in self.weight_rows().map_err(std::io::Error::other)? {
-            line.clear();
-            push_row(&mut line, row);
-            output.write_all(line.as_bytes())?;
-        }
-        Ok(())
     }
 
     fn weight_rows(&self) -> Result<std::slice::Chunks<'_, f64>, Error> {

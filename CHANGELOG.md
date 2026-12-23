@@ -4,8 +4,9 @@
 
 - Added a reader for LIBSVM data files: `read_libsvm`, `parse_libsvm`, and `Model::read_libsvm` for rows to score with a model
 - Added model files with the same bytes as C LIBLINEAR 2.50: `Model::save`, `Model::load`, `Model::to_text` and `Model::from_text`
-- Added `Model::predict_probability` for the logistic regression solvers 0, 6 and 7
+- Added `Model::predict_probability` for the logistic regression solvers 0, 6 and 7; a row with very small probabilities gets their ratios, where C returns NaN
 - Added `cross_validation` and `find_parameters` with the row order, the warm starts and the results of C
+- Added `cross_validation_with_threads`, `find_parameters_with_threads` and the option `--threads`: the results have the same bits for any thread count
 - Added `Model::coefficient`, `Model::intercept`, `Problem::new`, `Parameter::new`, `SolverType::name` and `SolverType::from_name`
 - Added the commands `liblinear-train` and `liblinear-predict` with the options and output files of the C commands, and `--json`
 - Added saved C results for all these calls in `reference/interface`, and a script that makes them again with three builds, one with sanitizers

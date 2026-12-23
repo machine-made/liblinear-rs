@@ -32,7 +32,7 @@
 //! ## Determinism class
 //!
 //! Results are bit-identical across runs and thread counts on one CPU type.
-//! No code path uses threads.
+//! Only the calls with a `threads` argument start threads.
 //!
 //! ## Unsafe leaves
 //!
@@ -97,6 +97,7 @@ mod mcsvm_cs;
 pub mod model;
 mod model_file;
 mod oneclass_svm;
+mod parallel;
 pub mod params;
 pub mod problem;
 pub(crate) mod rand;
@@ -109,7 +110,10 @@ pub use libsvm::{parse_libsvm, read_libsvm};
 pub use model::Model;
 pub use params::{Parameter, SolverType};
 pub use problem::{Feature, Problem, read_problem};
-pub use select::{ParameterSearch, SearchPath, SearchStep, cross_validation, find_parameters};
+pub use select::{
+    ParameterSearch, SearchPath, SearchStep, cross_validation, cross_validation_with_threads,
+    find_parameters, find_parameters_with_threads,
+};
 pub use train::train;
 
 #[cfg(test)]

@@ -14,13 +14,15 @@
 
 use liblinear::{
     Error, Feature, Model, Parameter, ParameterSearch, Problem, SolverType, cross_validation,
-    find_parameters, parse_libsvm, read_libsvm, read_problem, train,
+    cross_validation_with_threads, find_parameters, find_parameters_with_threads, parse_libsvm,
+    read_libsvm, read_problem, train,
 };
 use proptest::prelude::*;
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
     fs,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Output},
 };
@@ -164,6 +166,11 @@ fn cross_validation_matches_c() {
         for expected in run.expected["cross_validation"].as_array().unwrap() {
             let folds = usize::try_from(expected["folds"].as_u64().unwrap()).unwrap();
             let targets = cross_validation(&run.problem, &run.parameter, folds).unwrap();
+            let threads = NonZeroUsize::new(4).unwrap();
+            let shared =
+                cross_validation_with_threads(&run.problem, &run.parameter, folds, threads)
+                    .unwrap();
+            assert_eq!(bits(shared), bits(targets.iter().copied()), "{}", run.name);
             assert_eq!(
                 bits(targets),
                 saved_bits(&expected["targets"]),
@@ -208,6 +215,19 @@ fn parameter_search_matches_c() {
             )
             .unwrap();
             compare_search(&best, expected, &run.name);
+            for threads in [2, 3, 32] {
+                let shared = find_parameters_with_threads(
+                    &run.problem,
+                    &run.parameter,
+                    5,
+                    start("start_C"),
+                    start("start_p"),
+                    NonZeroUsize::new(threads).unwrap(),
+                )
+                .unwrap();
+                // The debug text shows each number with all its digits.
+                assert_eq!(format!("{shared:?}"), format!("{best:?}"), "{}", run.name);
+            }
             count += 1;
         }
     }
@@ -303,6 +323,11 @@ fn commands_report_errors_and_json() {
     for (program, arguments, message) in [
         (TRAIN, &["-x", "heart_scale"][..], "unknown option: -x"),
         (TRAIN, &["-s"], "Set a number after -s."),
+        (
+            TRAIN,
+            &["--threads", "0", "heart_scale"],
+            "Set a number after --threads.",
+        ),
         (
             TRAIN,
             &["-s", "8", "heart_scale"],
@@ -404,6 +429,21 @@ fn commands_follow_quiet_and_zero_options() {
         assert!(output.status.success(), "{arguments:?}: {errors}");
         String::from_utf8(output.stdout).unwrap()
     };
+    // After the first file name, each word is a file name.
+    assert_eq!(output(TRAIN, &["-q", "data", "--help"]), "");
+    assert_eq!(
+        output(PREDICT, &["data", "--help", "--version"]),
+        "Accuracy = 100% (4/4)\n"
+    );
+    assert!(folder.join("--version").exists());
+
+    #[cfg(unix)]
+    {
+        let text = output(TRAIN, &["-s", "0", "-q", "data", "/dev/stdout"]);
+        output(TRAIN, &["-s", "0", "-q", "data", "model"]);
+        assert_eq!(text, fs::read_to_string(folder.join("model")).unwrap());
+    }
+
     // C takes a start value of zero for p as "not given".
     let search = output(TRAIN, &["-C", "-s", "11", "-v", "2", "data"]);
     assert!(search.contains("Best p = "), "{search}");
@@ -411,6 +451,18 @@ fn commands_follow_quiet_and_zero_options() {
         output(TRAIN, &["-C", "-s", "11", "-p", "0", "-v", "2", "data"]),
         search
     );
+
+    // More threads give the same text.
+    for arguments in [
+        &["-C", "-s", "11", "-v", "2", "data"][..],
+        &["-C", "-s", "0", "-v", "2", "data"],
+        &["-s", "2", "-v", "2", "data"],
+    ] {
+        assert_eq!(
+            output(TRAIN, &[&["--threads", "3"], arguments].concat()),
+            output(TRAIN, arguments)
+        );
+    }
 
     output(TRAIN, &["-s", "0", "-q", "data", "model"]);
     let files = ["data", "model", "output"];
@@ -569,6 +621,122 @@ fn damaged_model_files_return_errors() {
     assert!(model.to_text().is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_saved_model_keeps_the_access_and_the_links_of_the_file() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let folder = folder("save-in-place");
+    let model = |text| {
+        train(
+            &parse_libsvm(text, -1.0).unwrap(),
+            &Parameter::new(SolverType::L2rLr),
+        )
+    };
+    let first = model("1 1:1\n-1 1:-1\n").unwrap();
+    let second = model("1 1:1\n-1 1:-2\n").unwrap();
+    let [path, name, link] = ["model", "name", "link"].map(|name| folder.join(name));
+    first.save(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    fs::hard_link(&path, &name).unwrap();
+    symlink(&path, &link).unwrap();
+    let old = fs::metadata(&path).unwrap();
+    for (target, model) in [(&path, &second), (&link, &first)] {
+        model.save(target).unwrap();
+        // The same file number means the same owner, group and access list.
+        let new = fs::metadata(&path).unwrap();
+        assert_eq!((new.ino(), new.mode()), (old.ino(), old.mode()));
+        assert_eq!(fs::read_to_string(&name).unwrap(), model.to_text().unwrap());
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+    }
+}
+
+#[test]
+fn a_model_that_cannot_be_written_is_an_error() {
+    let folder = folder("save-errors");
+    let data = parse_libsvm("1 1:1\n-1 1:-1\n", -1.0).unwrap();
+    let mut model = train(&data, &Parameter::new(SolverType::L2rLr)).unwrap();
+    for path in [folder.clone(), folder.join("none").join("model")] {
+        let error = model.save(path).unwrap_err().to_string();
+        assert!(error.starts_with("Cannot write the model file."), "{error}");
+    }
+    // A model without its weights does not touch the old file.
+    let path = folder.join("model");
+    model.save(&path).unwrap();
+    let old = fs::read_to_string(&path).unwrap();
+    model.weights.clear();
+    assert!(model.save(&path).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+}
+
+#[test]
+fn a_search_that_ends_at_the_largest_c_has_no_warning() {
+    let data = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", -1.0).unwrap();
+    // With this tolerance the weights never change, so the search has five steps.
+    let parameter = Parameter {
+        eps: 10.0,
+        ..Parameter::new(SolverType::L2rLr)
+    };
+    // The C command prints "maximum C reached" for 65 and not for 64.
+    for (start, steps, reached) in [(64.0, 5, false), (65.0, 4, true)] {
+        let best = find_parameters(&data, &parameter, 2, Some(start), None).unwrap();
+        assert_eq!(best.paths[0].steps.len(), steps);
+        assert_eq!(best.paths[0].reached_largest_c, reached);
+    }
+}
+
+#[test]
+fn a_search_without_loss_starts_at_the_largest_c() {
+    // The square of the second target is zero, but the square of the sum is not.
+    for target in ["0", "1.2e-162"] {
+        let text = format!("{target} 1:1\n-{target} 1:-1\n{target} 1:2\n-{target} 1:-2\n");
+        let data = parse_libsvm(&text, -1.0).unwrap();
+        let parameter = Parameter::new(SolverType::L2rL2lossSvr);
+        let best = find_parameters(&data, &parameter, 2, None, None).unwrap();
+        // The C command prints log2c=20.00 once for each of the 20 values of p.
+        assert_eq!(bits([best.c, best.score]), bits([1_048_576.0, 0.0]));
+        assert_eq!(best.paths.len(), 20);
+        for path in &best.paths {
+            assert_eq!(path.steps.len(), 1);
+            assert!(path.reached_largest_c);
+        }
+    }
+}
+
+#[test]
+fn an_intercept_needs_a_class_of_the_model() {
+    for bias in [-1.0, 1.0] {
+        let data = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", bias).unwrap();
+        let model = |solver| train(&data, &Parameter::new(solver)).unwrap();
+        let classifier = model(SolverType::L2rLr);
+        assert!(classifier.intercept(1).is_some());
+        assert_eq!(classifier.intercept(2), None);
+        // A regression model has the same value for each class.
+        let regression = model(SolverType::L2rL2lossSvr);
+        assert!(regression.intercept(0).is_some());
+        assert_eq!(regression.intercept(2), regression.intercept(0));
+    }
+}
+
+#[test]
+fn very_small_probabilities_keep_their_ratios() {
+    let text = "solver_type L2R_LR\nnr_class 3\nlabel 1 2 3\nnr_feature 1\nbias -1\nw\n-1000 -1001 -2000 \n";
+    let model = Model::from_text(text).unwrap();
+    // C writes "nan" here, because 1 / (1 + exp(1000)) is 0 for each class.
+    let far = model.predict_probability(&parse_libsvm("1 1:1\n", -1.0).unwrap());
+    // The bits are exact: the library does these same operations in this order.
+    let second = (-1.0_f64).exp();
+    let sum = 1.0 + second;
+    assert_eq!(far.unwrap(), [[1.0 / sum, second / sum, 0.0]]);
+    // These scores have no ratios, and one label is no exception.
+    let one = "solver_type L2R_LR\nnr_class 1\nlabel 1\nnr_feature 1\nbias -1\nw\n-1000 \n";
+    for model in [model, Model::from_text(one).unwrap()] {
+        let endless = model.predict_probability(&parse_libsvm("1 1:1e306\n", -1.0).unwrap());
+        let error = endless.unwrap_err().to_string();
+        assert!(error.contains("minus infinity"), "{error}");
+    }
+}
+
 #[test]
 fn a_parameter_search_ignores_initial_weights() {
     let data = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", -1.0).unwrap();
@@ -654,6 +822,7 @@ proptest! {
         for row in model.predict_probability(&problem).unwrap() {
             prop_assert_eq!(row.len(), model.nr_class);
             prop_assert!(row.iter().all(|p| (0.0..=1.0).contains(p)));
+            // At most 5 values with a rounding error of about 1e-16 each.
             prop_assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-14);
         }
     }
