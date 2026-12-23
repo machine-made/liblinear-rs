@@ -36,20 +36,20 @@ pub(crate) fn swap_at<T>(values: &mut [T], i: usize, j: usize) -> Result<(), Err
     Ok(())
 }
 
-pub(crate) fn shuffle_prefix(
-    index: &mut [usize],
+pub(crate) fn shuffle_prefix<T>(
+    values: &mut [T],
     size: usize,
     random: &mut dyn FnMut() -> u32,
 ) -> Result<(), Error> {
-    if size > index.len() {
-        return Err(Error::index(size.saturating_sub(1), index.len()));
+    if size > values.len() {
+        return Err(Error::index(size.saturating_sub(1), values.len()));
     }
     for i in 0..size {
         let rest = size.checked_sub(i).ok_or_else(Error::overflow)?;
         let rand = usize::try_from(random()).map_err(|_| Error::overflow())?;
         let offset = rand.checked_rem(rest).ok_or_else(Error::overflow)?;
         let j = i.checked_add(offset).ok_or_else(Error::overflow)?;
-        swap_at(index, i, j)?;
+        swap_at(values, i, j)?;
     }
     Ok(())
 }

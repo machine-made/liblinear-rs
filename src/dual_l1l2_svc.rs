@@ -11,6 +11,19 @@ use crate::{
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at},
 };
 
+/// What one step reads and writes for a row. C keeps these values in separate
+/// arrays and shuffles row numbers. Here the values move with the row, so that
+/// the processor reads them in memory order.
+struct State<'a> {
+    row: &'a [Feature],
+    y: f64,
+    /// The diagonal entry of the quadratic term.
+    qd: f64,
+    alpha: f64,
+    /// The row number before the shuffles.
+    number: usize,
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -41,21 +54,22 @@ pub(crate) fn solve(
         Some(costs) => at(costs, i).map(|&cost| limits(cost)),
         None => Ok(if yi > 0.0 { positive } else { negative }),
     };
-    let mut alpha = vec![0.0; l];
-    let mut qd = vec![0.0; l];
-    let mut index: Vec<_> = (0..l).collect();
+    // Each alpha starts at 0, so w does too.
     w.fill(0.0);
-    for (i, (row, &yi)) in rows.iter().zip(y).enumerate() {
+    let mut states = Vec::with_capacity(l);
+    for (number, (row, &y)) in rows.iter().zip(y).enumerate() {
         let mut norm = 0.0;
         for feature in *row {
             norm += feature.value * feature.value;
         }
-        let (diag_yi, _) = row_limits(i, yi)?;
-        let qd_i = at_mut(&mut qd, i)?;
-        *qd_i = diag_yi;
-        *qd_i += norm;
-        let alpha_i = *at(&alpha, i)?;
-        sparse_axpy(yi * alpha_i, row, w);
+        let (diag, _) = row_limits(number, y)?;
+        states.push(State {
+            row,
+            y,
+            qd: diag + norm,
+            alpha: 0.0,
+            number,
+        });
     }
     let mut active_size = l;
     let mut pgmax_old = f64::INFINITY;
@@ -64,15 +78,13 @@ pub(crate) fn solve(
     while iter < 300 {
         let mut pgmax_new = f64::NEG_INFINITY;
         let mut pgmin_new = f64::INFINITY;
-        shuffle_prefix(&mut index, active_size, random)?;
+        shuffle_prefix(&mut states, active_size, random)?;
         let mut s = 0;
         while s < active_size {
-            let i = *at(&index, s)?;
-            let yi = *at(y, i)?;
-            let row = *at(rows, i)?;
-            let mut g = yi * sparse_dot(w, row) - 1.0;
-            let (diag_yi, bound) = row_limits(i, yi)?;
-            let alpha_i = *at(&alpha, i)?;
+            let state = at_mut(&mut states, s)?;
+            let (yi, alpha_i) = (state.y, state.alpha);
+            let mut g = yi * sparse_dot(w, state.row) - 1.0;
+            let (diag_yi, bound) = row_limits(state.number, yi)?;
             g += alpha_i * diag_yi;
             let mut pg = 0.0;
             #[expect(
@@ -83,7 +95,7 @@ pub(crate) fn solve(
                 if alpha_i == 0.0 {
                     if g > pgmax_old {
                         active_size = active_size.checked_sub(1).ok_or_else(Error::overflow)?;
-                        swap_at(&mut index, s, active_size)?;
+                        swap_at(&mut states, s, active_size)?;
                         continue;
                     } else if g < 0.0 {
                         pg = g;
@@ -91,7 +103,7 @@ pub(crate) fn solve(
                 } else if alpha_i == bound {
                     if g < pgmin_old {
                         active_size = active_size.checked_sub(1).ok_or_else(Error::overflow)?;
-                        swap_at(&mut index, s, active_size)?;
+                        swap_at(&mut states, s, active_size)?;
                         continue;
                     } else if g > 0.0 {
                         pg = g;
@@ -104,13 +116,10 @@ pub(crate) fn solve(
             pgmax_new = if pgmax_new > pg { pgmax_new } else { pg };
             pgmin_new = if pgmin_new < pg { pgmin_new } else { pg };
             if pg.abs() > 1.0e-12 {
-                let alpha_old = *at(&alpha, i)?;
-                let qd_i = *at(&qd, i)?;
-                let next = alpha_old - g / qd_i;
+                let next = alpha_i - g / state.qd;
                 let lower = if next > 0.0 { next } else { 0.0 };
-                *at_mut(&mut alpha, i)? = if lower < bound { lower } else { bound };
-                let d = (*at(&alpha, i)? - alpha_old) * yi;
-                sparse_axpy(d, row, w);
+                state.alpha = if lower < bound { lower } else { bound };
+                sparse_axpy((state.alpha - alpha_i) * yi, state.row, w);
             }
             s = s.checked_add(1).ok_or_else(Error::overflow)?;
         }
@@ -139,10 +148,11 @@ pub(crate) fn solve(
     // The source's objective and support count only feed its print callback.
     if parameter.w_recalc {
         w.fill(0.0);
-        same_len(alpha.len(), l)?;
-        for (row, (&yi, &ai)) in rows.iter().zip(y.iter().zip(&alpha)) {
-            if ai > 0.0 {
-                sparse_axpy(yi * ai, row, w);
+        // The sum depends on the order of the rows.
+        states.sort_unstable_by_key(|state| state.number);
+        for state in &states {
+            if state.alpha > 0.0 {
+                sparse_axpy(state.y * state.alpha, state.row, w);
             }
         }
     }
