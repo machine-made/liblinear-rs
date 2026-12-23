@@ -125,6 +125,21 @@ fn unreadable(source: std::io::Error) -> Error {
     }
 }
 
+/// Read one row weight per line. Training checks the count and the sign.
+pub(crate) fn read_row_weights(path: &Path) -> Result<Vec<f64>, Error> {
+    let unreadable = |source| Error::File {
+        action: "read the weight file",
+        source,
+    };
+    let input = File::open(path).map(BufReader::new).map_err(unreadable)?;
+    let mut weights = Vec::new();
+    for text in input.lines() {
+        let line = next_line(weights.len())?;
+        weights.push(finite(text.map_err(unreadable)?.trim(), line)?);
+    }
+    Ok(weights)
+}
+
 type Rows = (Vec<f64>, Vec<Vec<Feature>>);
 
 fn read(mut input: impl BufRead) -> Result<Rows, Error> {

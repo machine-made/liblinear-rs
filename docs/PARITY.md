@@ -33,6 +33,18 @@ cargo nextest run --locked --test interface
 and options and requires equal bytes on standard output and in the files. With seeds 20261222 and 7, all 800 runs
 are equal: 519 fits with predictions, 235 cross-validations and 46 searches.
 
+Row weights are not in LIBLINEAR 2.50. `scripts/check_row_weights.py` compares
+them with a changed copy of the C source. The 40 saved runs in
+`tests/fixtures/row_weights.json` cover the 11 solvers that take weights. They
+are equal in three C builds and in Rust. With seed 1, all 1000 random runs are
+equal: 187 with all weights at 1, 312 with some weights at 0, 157 with weights
+from 0.001 to 1000 and 344 others. The runs with all weights at 1 also equal
+the unchanged source. Run it again with:
+
+```sh
+python3 scripts/check_row_weights.py --seed 1 --count 1000
+```
+
 The frozen 2.50 source uses line-search Newton with preconditioned CG.
 `src/tron.rs` keeps that algorithm and the C BLAS operation order. The source
 map and the older TRON name in the original task notes are explained in the contract.

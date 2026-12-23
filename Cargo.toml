@@ -81,6 +81,10 @@ name = "interface"
 path = "tests/interface.rs"
 
 [[test]]
+name = "row_weights"
+path = "tests/row_weights.rs"
+
+[[test]]
 name = "libm"
 path = "tests/libm.rs"
 

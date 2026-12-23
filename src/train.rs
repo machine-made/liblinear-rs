@@ -34,7 +34,7 @@ use crate::{
     Error, Feature, Model, Parameter, Problem, SolverType,
     blas::ddot,
     dual_l1l2_svc, dual_lr, dual_svr, l1r_l2_svc, l1r_lr,
-    l2r_l2_svc::Objective,
+    l2r_l2_svc::{Objective, at},
     l2r_l2_svr, l2r_lr, mcsvm_cs, oneclass_svm,
     rand::GlibcRand,
     tron::{Dot, newton},
@@ -75,6 +75,88 @@ use crate::{
 /// ```
 pub fn train(problem: &Problem, parameter: &Parameter) -> Result<Model, Error> {
     train_with_dot(problem, parameter, ddot)
+}
+
+/// Train with one weight for each row.
+///
+/// A weight multiplies C, and the class weight, for the loss of its row.
+/// If all weights are 1, the model has the same bits as from [`train`].
+/// A row with weight 0 does not count: the model is the same as without the
+/// row. If all rows of a class have weight 0, the model does not know the class.
+/// The model holds decision values and predictions for all rows.
+///
+/// LIBLINEAR 2.50 has no such call. The solvers use the change that comments
+/// in its source describe.
+///
+/// # Errors
+///
+/// Returns an error if the weight count is not the row count, if a weight is
+/// negative or not finite, if no weight is above zero, if C times a weight is
+/// zero or not finite, and for the one-class solver.
+/// Returns the same input errors as [`train`].
+///
+/// ```
+/// use liblinear::{Parameter, SolverType, parse_libsvm, train_with_row_weights};
+/// let data = parse_libsvm("+1 1:1\n-1 1:1\n", -1.0)?;
+/// let parameter = Parameter::new(SolverType::L2rLr);
+/// let first = train_with_row_weights(&data, &parameter, &[3.0, 1.0])?;
+/// assert_eq!(first.predictions, [1.0, 1.0]);
+/// let second = train_with_row_weights(&data, &parameter, &[1.0, 3.0])?;
+/// assert_eq!(second.predictions, [-1.0, -1.0]);
+/// # Ok::<(), liblinear::Error>(())
+/// ```
+pub fn train_with_row_weights(
+    problem: &Problem,
+    parameter: &Parameter,
+    row_weights: &[f64],
+) -> Result<Model, Error> {
+    validate(problem, parameter)?;
+    validate_row_weights(problem, parameter, row_weights)?;
+    let kept = Kept::new(
+        problem.labels.iter().copied(),
+        problem.rows.iter().map(Vec::as_slice),
+        row_weights.iter().copied(),
+    );
+    let mut stream = GlibcRand::new(1)?;
+    let model = fit(&kept.data(problem)?, parameter, &mut || stream.next_u31())?;
+    score_training_rows(model, problem)
+}
+
+/// Check one weight for each row.
+pub(crate) fn validate_row_weights(
+    problem: &Problem,
+    parameter: &Parameter,
+    row_weights: &[f64],
+) -> Result<(), Error> {
+    if parameter.solver_type == SolverType::OneclassSvm {
+        return Err(Error::input(
+            0,
+            "Solver 21 does not take row weights. Remove the weights or select another solver.",
+        ));
+    }
+    if row_weights.len() != problem.rows.len() {
+        return Err(Error::input(0, "Set one weight for each data row."));
+    }
+    if row_weights.iter().any(|v| !v.is_finite() || *v < 0.0) {
+        return Err(Error::input(
+            0,
+            "Set each row weight to a finite number of zero or more.",
+        ));
+    }
+    Ok(())
+}
+
+/// Multiply the cost of a row by its weight.
+fn row_cost(cost: f64, weight: f64) -> Result<f64, Error> {
+    let product = weight * cost;
+    if product.is_finite() && product > 0.0 {
+        Ok(product)
+    } else {
+        Err(Error::input(
+            0,
+            "C times a row weight is zero or not finite. Use values closer to 1.",
+        ))
+    }
 }
 
 /// Train with a supplied dot product. This call supports the parity mutation check.
@@ -225,6 +307,54 @@ pub(crate) struct Data<'a> {
     pub(crate) bias: f64,
     pub(crate) labels: &'a [f64],
     pub(crate) rows: &'a [&'a [Feature]],
+    /// One weight above zero for each row, or `None` for the C calculation.
+    pub(crate) row_weights: Option<&'a [f64]>,
+}
+
+/// The rows that count in training, with their labels and weights.
+pub(crate) struct Kept<'a> {
+    labels: Vec<f64>,
+    rows: Vec<&'a [Feature]>,
+    row_weights: Vec<f64>,
+}
+
+impl<'a> Kept<'a> {
+    /// Leave out the rows with weight zero.
+    pub(crate) fn new(
+        labels: impl IntoIterator<Item = f64>,
+        rows: impl IntoIterator<Item = &'a [Feature]>,
+        row_weights: impl IntoIterator<Item = f64>,
+    ) -> Self {
+        let mut kept = Self {
+            labels: Vec::new(),
+            rows: Vec::new(),
+            row_weights: Vec::new(),
+        };
+        for ((label, row), weight) in labels.into_iter().zip(rows).zip(row_weights) {
+            if weight > 0.0 {
+                kept.labels.push(label);
+                kept.rows.push(row);
+                kept.row_weights.push(weight);
+            }
+        }
+        kept
+    }
+
+    pub(crate) fn data(&self, problem: &Problem) -> Result<Data<'_>, Error> {
+        if self.rows.is_empty() {
+            return Err(Error::input(
+                0,
+                "Set the weight of at least one training row above zero.",
+            ));
+        }
+        Ok(Data {
+            nr_feature: problem.nr_feature,
+            bias: problem.bias,
+            labels: &self.labels,
+            rows: &self.rows,
+            row_weights: Some(&self.row_weights),
+        })
+    }
 }
 
 /// Train on checked rows and continue the caller's random stream.
@@ -281,6 +411,7 @@ fn whole<'a>(problem: &'a Problem, rows: &'a [&'a [Feature]]) -> Data<'a> {
         bias: problem.bias,
         labels: &problem.labels,
         rows,
+        row_weights: None,
     }
 }
 
@@ -348,16 +479,35 @@ fn fit_core(
             rows.push(*row);
         }
     }
+    // The weights in the order of the grouped rows.
+    let row_weights = problem
+        .row_weights
+        .map(|all| {
+            let ordered = groups.iter().flatten();
+            ordered.map(|&i| at(all, i).copied()).collect()
+        })
+        .transpose()?;
+    let row_weights: Option<Vec<f64>> = row_weights;
     let mut weights = vec![0.0; size];
     if parameter.solver_type == SolverType::McsvmCs {
         let mut y = Vec::with_capacity(rows.len());
         for (class, group) in groups.iter().enumerate() {
             y.extend(std::iter::repeat_n(class, group.len()));
         }
+        let row_costs = match &row_weights {
+            Some(all) => Some(
+                y.iter()
+                    .zip(all)
+                    .map(|(&class, &weight)| row_cost(*at(&weighted_c, class)?, weight))
+                    .collect::<Result<Vec<_>, Error>>()?,
+            ),
+            None => None,
+        };
         mcsvm_cs::solve(
             &rows,
             &y,
             &weighted_c,
+            row_costs.as_deref(),
             parameter,
             &mut weights,
             random,
@@ -398,6 +548,12 @@ fn fit_core(
                     *cost = cn;
                 }
             }
+            if let Some(all) = &row_weights {
+                for (cost, &weight) in c.iter_mut().zip(all) {
+                    *cost = row_cost(*cost, weight)?;
+                }
+            }
+            let row_costs = row_weights.as_ref().map(|_| c.as_slice());
             let neg = rows.len().checked_sub(pos).ok_or_else(Error::overflow)?;
             // The input checks bound these counts to the upstream int range.
             let scale = f64::from(
@@ -429,7 +585,9 @@ fn fit_core(
                     let iterations = if primal {
                         0
                     } else {
-                        dual_lr::solve(&rows, &y, parameter, &mut w, cp, cn, random, logarithm)?
+                        dual_lr::solve(
+                            &rows, &y, parameter, &mut w, cp, cn, row_costs, random, logarithm,
+                        )?
                     };
                     if primal || iterations >= 300 {
                         let tolerance = if primal { eps } else { eps * 0.1 };
@@ -448,7 +606,9 @@ fn fit_core(
                     let iterations = if primal {
                         0
                     } else {
-                        dual_l1l2_svc::solve(&rows, &y, parameter, &mut w, cp, cn, random)?
+                        dual_l1l2_svc::solve(
+                            &rows, &y, parameter, &mut w, cp, cn, row_costs, random,
+                        )?
                     };
                     if primal
                         || (parameter.solver_type == SolverType::L2rL2lossSvcDual
@@ -548,6 +708,14 @@ fn train_regression(
         weights.copy_from_slice(initial);
     }
     let rows = problem.rows;
+    let row_costs = match problem.row_weights {
+        Some(all) => Some(
+            all.iter()
+                .map(|&weight| row_cost(parameter.c, weight))
+                .collect::<Result<Vec<_>, Error>>()?,
+        ),
+        None => None,
+    };
     let primal = parameter.solver_type == SolverType::L2rL2lossSvr;
     let iterations = if primal {
         0
@@ -557,12 +725,13 @@ fn train_regression(
             problem.labels,
             parameter,
             &mut weights,
+            row_costs.as_deref(),
             random,
             mutated,
         )?
     };
     if primal || (parameter.solver_type == SolverType::L2rL2lossSvrDual && iterations >= 300) {
-        let c = vec![parameter.c; rows.len()];
+        let c = row_costs.unwrap_or_else(|| vec![parameter.c; rows.len()]);
         let tolerance = if primal {
             parameter.eps
         } else {

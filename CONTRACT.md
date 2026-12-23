@@ -157,6 +157,30 @@ sum over rows, in row order. The other solvers draw from one stream across the f
 so their cross-validation stays on one thread. Tests compare 1, 2, 3 and 32
 threads for the search, and 1 and 4 threads for cross-validation.
 
+### Row weights
+
+`train_with_row_weights` and `cross_validation_with_row_weights` are not in
+LIBLINEAR 2.50. They take one weight without unit for each row, in row order.
+
+| Rule | Meaning |
+| --- | --- |
+| Cost of a row | The weight times C times the class weight. In one-against-rest training the class weight applies as in `train`: only to the rows of the class itself |
+| Weight 0 | The row is left out before classes are grouped. A class with no other row is not in the model |
+| All weights 1 | The same bits as `train` and `cross_validation` |
+| Stop limits | As in C, from the count of rows with a weight above 0, not from the sum of the weights |
+| Scores and predictions | For all rows, also those with weight 0 |
+| Folds | The row order is the same as without weights. The weights do not change how a caller scores the result |
+| Errors | Another count than the rows; a negative or nonfinite weight; no weight above 0, also in one fold; a cost of 0 or infinity; solver 21 |
+
+Comments in `linear.cpp` name the change for this: "To support weights for
+instances, use GETI(i) (i)". `scripts/check_row_weights.py` makes that change
+in a temporary copy of the source and compares the results by bytes. The copy
+is our own work, so this is a weaker proof than the comparison with the
+unchanged source. Three tests do not need the copy: weights of 1, weights that
+act as class weights, and rows with weight 0 that are removed by hand.
+
+`find_parameters` takes no row weights.
+
 ### Differences from C, on purpose
 
 | Input or output | C | Rust |

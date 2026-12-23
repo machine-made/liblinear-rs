@@ -1,5 +1,8 @@
 # C reference tables
 
+`row_weights.json` comes from a changed copy of the C source. Make or check it
+with `scripts/check_row_weights.py`.
+
 Set `REPO` to the absolute path of this repository. These commands use g++
 13.3.0 and the unchanged C BLAS source. They need no network. Each build runs
 alone. The table holds f64 bits as 16-digit hex strings, so that JSON number
