@@ -189,10 +189,16 @@ act as class weights, and rows with weight 0 that are removed by hand.
 | --- | --- |
 | Folds | The rows of each class are shuffled and dealt to the folds in turn, so each training part has every class. A class needs two rows |
 | Scores | Each fold gets decision values from a model without its rows. Each fit starts the random stream at seed 1, as `train` does |
-| Curve | `1 / (1 + exp(slope * score + offset))`, one per score column. The fit is `sigmoid_train` of LIBSVM. 200 saved fits have the same bits as in C (`tests/fixtures/sigmoid_table.json`) |
+| Curve | `1 / (1 + exp(slope * score + offset))`, one per score column. The fit is `sigmoid_train` of LIBSVM. 207 saved fits have the same bits as in C (`tests/fixtures/sigmoid_table.json`) |
 | Two classes | One curve gives the first label, and 1 minus it the second. Solver 4 has two curves |
 | More classes | The curves of the classes divided by their sum |
+| Start weights | Each fold trains its classes in the order of the whole data, so `init_sol` starts the same classes as in `train` |
+| Scores so large that the fit overflows | Error. LIBSVM returns slope 0 |
 | Class weights | They change the training and not the curve fit, so the values follow the class counts in the data |
+
+`cross_validation` passes `init_sol` to each fold unchanged, as C does. There a
+fold can have its classes in another order than the start weights. That changes
+the start of the fit only.
 
 No C result exists for the whole call. A test draws labels from known
 probabilities and requires a mean distance below 0.05 for two and three

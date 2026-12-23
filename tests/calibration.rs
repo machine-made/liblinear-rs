@@ -2,6 +2,11 @@
 //! Check the probabilities that `calibrate` fits to the scores of a classifier.
 //!
 //! A unit test in `src/calibration.rs` compares each curve with LIBSVM by bits.
+//!
+//! The tolerances here cover rounding only: 1e-15 for one curve, 1e-12 after a
+//! division by a sum, and 1e-9 for an exponent near 693, which multiplies the
+//! rounding of its input. The limits for the distance to the true values are
+//! not rounding: they are above the results of this data by a margin.
 #![expect(
     clippy::indexing_slicing,
     reason = "Tests read rows and classes that they made"
@@ -9,7 +14,8 @@
 #![expect(clippy::unwrap_used, reason = "Tests use valid data and numbers")]
 
 use liblinear::{
-    Calibration, Feature, Parameter, Problem, SolverType, calibrate, parse_libsvm, train,
+    Calibration, Feature, Parameter, Problem, SolverType, calibrate, cross_validation,
+    parse_libsvm, train,
 };
 use std::num::NonZeroUsize;
 
@@ -79,6 +85,7 @@ fn probabilities_are_near_the_true_ones() {
             let mut distance = 0.0;
             for (found, truth) in found.iter().zip(&truth) {
                 assert_eq!(found.len(), classes);
+                // Dividing by the sum leaves a few rounding errors.
                 assert!((found.iter().sum::<f64>() - 1.0).abs() < 1e-12);
                 for (value, &label) in found.iter().zip(calibration.labels()) {
                     distance += (value - truth[usize::try_from(label).unwrap()]).abs();
@@ -221,6 +228,64 @@ fn a_saved_calibration_is_the_same() {
         first.offsets().to_vec(),
     );
     assert_eq!(copy.unwrap(), first);
+}
+
+#[test]
+fn a_label_of_minus_zero_is_class_zero() {
+    let (problem, _) = draw(&mut Random(9), 3, 60);
+    let mut minus = problem.clone();
+    for label in &mut minus.labels {
+        if *label == 0.0 {
+            *label = -0.0;
+        }
+    }
+    let zeros = |problem: &Problem| {
+        problem
+            .labels
+            .iter()
+            .filter(|v| v.is_sign_negative())
+            .count()
+    };
+    assert_eq!(zeros(&problem), 0);
+    assert!(zeros(&minus) > 5);
+    for solver in classifiers() {
+        let parameter = Parameter::new(solver);
+        assert_eq!(
+            calibrate(&minus, &parameter, 4, ONE).unwrap(),
+            calibrate(&problem, &parameter, 4, ONE).unwrap()
+        );
+        assert_eq!(
+            cross_validation(&minus, &parameter, 4).unwrap(),
+            cross_validation(&problem, &parameter, 4).unwrap()
+        );
+    }
+}
+
+#[test]
+fn start_weights_stay_with_their_class() {
+    // Most folds start with another label than the data.
+    let text = "0 1:5\n1 2:5\n2 3:5\n0 1:4\n1 2:4\n2 3:4\n0 1:-1\n1 2:-1\n2 3:-1\n";
+    let problem = parse_libsvm(text, -1.0).unwrap();
+    for solver in [SolverType::L2rLr, SolverType::L2rL2lossSvc] {
+        let plain = Parameter::new(solver);
+        let model = train(&problem, &plain).unwrap();
+        // Each fit stops at the start weights, so all folds use one model.
+        let parameter = Parameter {
+            eps: 1e9,
+            init_sol: Some(model.weights.clone()),
+            ..plain
+        };
+        assert_eq!(train(&problem, &parameter).unwrap().weights, model.weights);
+        let first = calibrate(&problem, &parameter, 2, ONE).unwrap();
+        for folds in [3, 5, 9] {
+            let other = calibrate(&problem, &parameter, folds, ONE).unwrap();
+            let pairs = first.slopes().iter().zip(other.slopes());
+            for (a, b) in pairs.chain(first.offsets().iter().zip(other.offsets())) {
+                // Only the order of the sums differs.
+                assert!((a - b).abs() < 1e-9, "{solver:?}, {folds} folds: {a} {b}");
+            }
+        }
+    }
 }
 
 #[test]

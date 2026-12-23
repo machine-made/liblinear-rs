@@ -123,6 +123,37 @@ static void sigmoid_train(
 
 static double uniform() { return rand() / (RAND_MAX + 1.0); }
 
+/* Fit one curve, and print the input and the result. */
+static void entry(int l, const double *dec, const double *y)
+{
+	static const char *between = "";
+	double A, B;
+	sigmoid_train(l, dec, y, A, B);
+	printf("%s\n{\"scores\":[", between);
+	between = ",";
+	for (int i = 0; i < l; i++) printf("%s%.17g", i ? "," : "", dec[i]);
+	printf("],\"own\":[");
+	for (int i = 0; i < l; i++) printf("%s%d", i ? "," : "", y[i] > 0);
+	printf("],\"slope\":%.17g,\"offset\":%.17g}", A, B);
+}
+
+/* One row against many, with four far scores. The first full steps are too
+ * long. With these seeds the result depends on the test for a sufficient
+ * decrease: two seeds for each of its three terms. */
+static void long_step(int seed)
+{
+	double dec[60], y[60];
+	srand(seed);
+	int l = 8 + rand() % 50, same = uniform() < 0.5;
+	for (int i = 0; i < l; i++) {
+		y[i] = i == 0 ? 1 : -1;
+		dec[i] = i < 4 ? 10 * uniform() - 5 : same ? 0 : uniform() * 0.1;
+	}
+	if (uniform() < 0.5)
+		for (int i = 0; i < l; i++) y[i] = -y[i];
+	entry(l, dec, y);
+}
+
 int main()
 {
 	printf("[");
@@ -137,16 +168,15 @@ int main()
 			double noise = kind == 1 ? 0.1 * uniform() : 2 * uniform() - 1;
 			dec[i] = kind == 3 ? scale : scale * (y[i] * gap + noise);
 		}
-		double A, B;
-		sigmoid_train(l, dec, y, A, B);
-		printf("%s\n{\"scores\":[", c ? "," : "");
-		for (int i = 0; i < l; i++) printf("%s%.17g", i ? "," : "", dec[i]);
-		printf("],\"own\":[");
-		for (int i = 0; i < l; i++) printf("%s%d", i ? "," : "", y[i] > 0);
-		printf("],\"slope\":%.17g,\"offset\":%.17g}", A, B);
+		entry(l, dec, y);
 		free(dec);
 		free(y);
 	}
+	const int seeds[] = {1173, 7551, 41640, 55009, 41094, 48796};
+	for (int seed : seeds) long_step(seed);
+	/* The first gradient is exactly 1e-5, the stop limit. */
+	const double dec[] = {6.0000000000000015e-05, 0}, y[] = {1, -1};
+	entry(2, dec, y);
 	printf("\n]\n");
 	return 0;
 }

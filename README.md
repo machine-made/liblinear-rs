@@ -150,8 +150,8 @@ Things to know:
   `Model::decision_values` score another `Problem`.
 - `Error` names the failed check and the correction.
 - Results are the same on every run and every thread count on one CPU type.
-  Only `cross_validation_with_threads`, `cross_validation_with_row_weights` and
-  `find_parameters_with_threads` start threads.
+  Only `cross_validation_with_threads`, `cross_validation_with_row_weights`,
+  `find_parameters_with_threads` and `calibrate` start threads.
 
 [CONTRACT.md](CONTRACT.md) lists the units, shapes, error rules and the
 source map for every solver.

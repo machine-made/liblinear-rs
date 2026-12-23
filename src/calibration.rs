@@ -222,7 +222,8 @@ fn share(exponents: &mut [f64]) {
 /// # Errors
 ///
 /// Returns an error for a regression or one-class solver, for fewer than two
-/// folds or two classes, and for a class with a single row.
+/// folds or two classes, for a class with a single row, and for scores so large
+/// that the fit overflows.
 /// Returns the same input errors as [`train`](crate::train()).
 ///
 /// ```
@@ -259,102 +260,83 @@ pub fn calibrate(
             "The calibration needs at least two classes with two rows each.",
         ));
     }
-    let groups = spread(&classes, folds.min(rows.len()))?;
+    let folds = folds.min(rows.len());
+    let dealt = spread(&classes, folds)?;
     let shared = labels.len() == 2 && solver != SolverType::McsvmCs;
     let columns = if shared { 1 } else { labels.len() };
-    let scores = in_order(threads, groups.len(), |i| {
-        let outside = || Error::index(i, groups.len());
-        let (before, rest) = groups.split_at_checked(i).ok_or_else(outside)?;
-        let (held_out, after) = rest.split_first().ok_or_else(outside)?;
-        let (before, after) = (before.concat(), after.concat());
+    let scores = in_order(threads, folds, |fold| {
+        let part = |inside: bool| -> Vec<usize> {
+            let part = dealt.iter().filter(|place| (place.fold == fold) == inside);
+            part.map(|place| place.row).collect()
+        };
+        // The rows come class by class, so the model has the labels and the
+        // start weights in the order of the whole data.
         let fold = Fold {
             problem,
             row_weights: None,
-            before: &before,
-            held_out,
-            after: &after,
+            before: &part(false),
+            held_out: &part(true),
+            after: &[],
         };
         let mut stream = GlibcRand::new(1)?;
-        let model = fold.fit(parameter, &mut || stream.next_u31())?;
-        in_label_order(&model, fold.scores(&model)?, &labels)
+        fold.scores(&fold.fit(parameter, &mut || stream.next_u31())?)
     })?;
-    let order: Vec<usize> = groups.concat();
     let scores: Vec<Vec<f64>> = scores.concat();
+    let own_class = (0..folds).flat_map(|fold| {
+        let held_out = dealt.iter().filter(move |place| place.fold == fold);
+        held_out.map(|place| place.class)
+    });
+    let own_class: Vec<usize> = own_class.collect();
     let (mut slopes, mut offsets) = (Vec::new(), Vec::new());
-    for (column, &label) in labels.iter().enumerate().take(columns) {
-        let mut points = Vec::with_capacity(order.len());
-        for (&row, values) in order.iter().zip(&scores) {
+    for column in 0..columns {
+        let mut points = Vec::with_capacity(scores.len());
+        for (&class, values) in own_class.iter().zip(&scores) {
             let score = *values
                 .get(column)
                 .ok_or_else(|| Error::index(column, values.len()))?;
-            let own = problem
-                .labels
-                .get(row)
-                .ok_or_else(|| Error::index(row, problem.labels.len()))?;
-            points.push((score, own.to_bits() == f64::from(label).to_bits()));
+            points.push((score, class == column));
         }
-        let (slope, offset) = fit_curve(&points);
+        let (slope, offset) = fit_curve(&points)?;
         slopes.push(slope);
         offsets.push(offset);
     }
     Calibration::new(labels, slopes, offsets)
 }
 
-/// Deal the shuffled rows of each class to the folds in turn.
-///
-/// A class with two rows or more is then in at least two folds.
-fn spread(classes: &[Vec<usize>], folds: usize) -> Result<Vec<Vec<usize>>, Error> {
-    let mut stream = GlibcRand::new(1)?;
-    let mut groups = vec![Vec::new(); folds];
-    let mut turn = (0..folds).cycle();
-    for class in classes {
-        for place in random_order(class.len(), folds, &mut stream)? {
-            let row = class
-                .get(place)
-                .ok_or_else(|| Error::index(place, class.len()))?;
-            let fold = turn.next().ok_or_else(Error::overflow)?;
-            groups
-                .get_mut(fold)
-                .ok_or_else(|| Error::index(fold, folds))?
-                .push(*row);
-        }
-    }
-    Ok(groups)
+/// The class and the fold of one row.
+struct Place {
+    row: usize,
+    class: usize,
+    fold: usize,
 }
 
-/// Put the score columns of a fold in the label order of the whole problem.
+/// Deal the shuffled rows of each class to the folds in turn, class by class.
 ///
-/// The first rows of a fold decide the order of its labels. Rows of the first
-/// class always come first, so two classes keep their order.
-fn in_label_order(
-    model: &Model,
-    mut scores: Vec<Vec<f64>>,
-    labels: &[i32],
-) -> Result<Vec<Vec<f64>>, Error> {
-    let own = model.labels.as_deref().unwrap_or_default();
-    if own == labels {
-        return Ok(scores);
+/// A class with two rows or more is then in at least two folds.
+fn spread(classes: &[Vec<usize>], folds: usize) -> Result<Vec<Place>, Error> {
+    let mut stream = GlibcRand::new(1)?;
+    let mut dealt = Vec::new();
+    let mut turn = (0..folds).cycle();
+    for (class, rows) in classes.iter().enumerate() {
+        for place in random_order(rows.len(), folds, &mut stream)? {
+            let row = *rows
+                .get(place)
+                .ok_or_else(|| Error::index(place, rows.len()))?;
+            let fold = turn.next().ok_or_else(Error::overflow)?;
+            dealt.push(Place { row, class, fold });
+        }
     }
-    let places = labels
-        .iter()
-        .map(|label| own.iter().position(|other| other == label))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| Error::index(own.len(), labels.len()))?;
-    for row in &mut scores {
-        *row = places
-            .iter()
-            .map(|&place| row.get(place).copied())
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| Error::index(labels.len(), row.len()))?;
-    }
-    Ok(scores)
+    Ok(dealt)
 }
 
 /// `sigmoid_train` of LIBSVM: fit the slope and the offset of one curve.
 ///
 /// Each point is a score and whether its row has the label of the curve. The
 /// order of the sums and the limits are the ones of the C source.
-fn fit_curve(points: &[(f64, bool)]) -> (f64, f64) {
+///
+/// # Errors
+/// Returns an error if the sums overflow. C then returns a curve with slope 0.
+fn fit_curve(points: &[(f64, bool)]) -> Result<(f64, f64), Error> {
     let (mut inside, mut outside) = (0.0, 0.0);
     for &(_, own) in points {
         if own {
@@ -403,6 +385,12 @@ fn fit_curve(points: &[(f64, bool)]) -> (f64, f64) {
             break;
         }
         let det = h11 * h22 - h21 * h21;
+        if !det.is_finite() {
+            return Err(Error::input(
+                0,
+                "The scores are too large for the calibration. Use smaller feature values.",
+            ));
+        }
         let slope_step = -(h22 * g1 - h21 * g2) / det;
         let offset_step = -(-h21 * g1 + h11 * g2) / det;
         let descent = g1 * slope_step + g2 * offset_step;
@@ -423,7 +411,7 @@ fn fit_curve(points: &[(f64, bool)]) -> (f64, f64) {
             break;
         }
     }
-    (slope, offset)
+    Ok((slope, offset))
 }
 
 #[cfg(test)]
@@ -431,11 +419,20 @@ mod tests {
     use super::{curve, fit_curve};
 
     #[test]
+    #[expect(clippy::unwrap_used, reason = "The test needs the error")]
+    fn scores_that_overflow_the_fit_are_errors() {
+        for far in [1e160, 1e300] {
+            let error = fit_curve(&[(far, true), (-far, false), (0.0, true)]).unwrap_err();
+            assert!(error.to_string().starts_with("The scores are too large"));
+        }
+    }
+
+    #[test]
     fn far_scores_give_a_probability() {
         for (exponent, expected) in [(-1000.0, 1.0), (0.0, 0.5), (1000.0, 0.0)] {
             assert_eq!(curve(exponent), expected);
         }
-        // 1 - p loses this value.
+        // 1 - p loses this value. The bound allows for a few rounded steps.
         assert!((curve(100.0) / (-100.0_f64).exp() - 1.0).abs() < 1e-12);
     }
 
@@ -444,7 +441,7 @@ mod tests {
     fn curves_have_the_bits_of_c() {
         let table = include_str!("../tests/fixtures/sigmoid_table.json");
         let table: Vec<serde_json::Value> = serde_json::from_str(table).unwrap();
-        assert_eq!(table.len(), 200);
+        assert_eq!(table.len(), 207);
         for (i, entry) in table.iter().enumerate() {
             let list = |key| entry.get(key).unwrap().as_array().unwrap();
             let number = |key| entry.get(key).unwrap().as_f64().unwrap();
@@ -454,7 +451,7 @@ mod tests {
                 .map(|score| score.as_f64().unwrap())
                 .zip(own)
                 .collect();
-            let (slope, offset) = fit_curve(&points);
+            let (slope, offset) = fit_curve(&points).unwrap();
             assert_eq!(slope.to_bits(), number("slope").to_bits(), "curve {i}");
             assert_eq!(offset.to_bits(), number("offset").to_bits(), "curve {i}");
         }
