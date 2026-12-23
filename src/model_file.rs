@@ -360,10 +360,10 @@ fn size_error() -> Error {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "The tests use their own folder")]
 
-    use super::replace_file;
+    use super::{replace_file, temporary_file};
     use std::{
         fs,
-        io::{Error, Write},
+        io::{Error, ErrorKind, Write},
         path::PathBuf,
         process,
     };
@@ -393,6 +393,47 @@ mod tests {
         replace_file(&path, |mut file| file.write_all(b"new")).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_missing_folder_is_an_error() {
+        let path = folder("missing").join("none").join("model");
+        let error = replace_file(&path, |_| Ok(())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn files_of_a_stopped_process_are_skipped() {
+        let folder = folder("left");
+        let path = folder.join("model");
+        let (_, first) = temporary_file(&path).unwrap();
+        let name = first.file_stem().unwrap().to_str().unwrap();
+        let (start, number) = name.rsplit_once('-').unwrap();
+        let number: usize = number.parse().unwrap();
+        let left: Vec<_> = (1..50)
+            .map(|step| folder.join(format!("{start}-{}.tmp", number.saturating_add(step))))
+            .collect();
+        for path in &left {
+            fs::write(path, "left").unwrap();
+        }
+        let (_, next) = temporary_file(&path).unwrap();
+        assert!(!left.contains(&next));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_refuses_new_files_is_written_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("closed");
+        let path = folder.join("model");
+        fs::write(&path, "old").unwrap();
+        // The root user can still make files here, and takes the usual way.
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        replace_file(&path, |mut file| file.write_all(b"new")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
         fs::remove_dir_all(folder).unwrap();
     }
 
