@@ -10,7 +10,7 @@ use crate::{
     Error, Feature, Parameter,
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, swap_at},
 };
-use std::cmp::Ordering;
+use std::{cmp::Ordering, ops::Range};
 
 pub(crate) fn sort(values: &mut [f64]) {
     values.sort_by(|a, b| {
@@ -24,12 +24,11 @@ pub(crate) fn sort(values: &mut [f64]) {
     });
 }
 
-fn flat_index(feature: usize, class: usize, k: usize, w_len: usize) -> Result<usize, Error> {
-    let column = feature
-        .checked_sub(1)
-        .ok_or_else(|| Error::index(feature, w_len))?;
-    let base = column.checked_mul(k).ok_or_else(Error::overflow)?;
-    base.checked_add(class).ok_or_else(Error::overflow)
+/// Return the places of the `k` class weights of one feature.
+fn feature_weights(feature: usize, k: usize) -> Result<Range<usize>, Error> {
+    let end = feature.checked_mul(k).ok_or_else(Error::overflow)?;
+    let start = end.checked_sub(k).ok_or_else(Error::overflow)?;
+    Ok(start..end)
 }
 
 fn solve_sub_problem(
@@ -173,12 +172,15 @@ pub(crate) fn solve(
                     *at_mut(&mut g, yi)? = 0.0;
                 }
                 let row = *at(rows, i)?;
+                let active_classes = alpha_index_i
+                    .get(..active)
+                    .ok_or_else(|| Error::range(active, k))?;
                 for feature in row {
-                    for m in 0..active {
-                        let class = *at(alpha_index_i, m)?;
-                        let slot = flat_index(feature.index, class, k, w.len())?;
-                        let weight = *at(w, slot)?;
-                        *at_mut(&mut g, m)? += weight * feature.value;
+                    let weights = w
+                        .get(feature_weights(feature.index, k)?)
+                        .ok_or_else(Error::overflow)?;
+                    for (slot, &class) in g.iter_mut().zip(active_classes) {
+                        *slot += *at(weights, class)? * feature.value;
                     }
                 }
                 let mut min_g = f64::INFINITY;
@@ -268,11 +270,11 @@ pub(crate) fn solve(
                 }
                 let row = *at(rows, i)?;
                 for feature in row {
-                    for m in 0..nz_d {
-                        let class_m = *at(&d_ind, m)?;
-                        let step = *at(&d_val, m)?;
-                        let slot = flat_index(feature.index, class_m, k, w.len())?;
-                        *at_mut(w, slot)? += step * feature.value;
+                    let weights = w
+                        .get_mut(feature_weights(feature.index, k)?)
+                        .ok_or_else(Error::overflow)?;
+                    for (&class, &step) in d_ind.iter().zip(&d_val).take(nz_d) {
+                        *at_mut(weights, class)? += step * feature.value;
                     }
                 }
             }

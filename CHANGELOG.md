@@ -9,6 +9,10 @@
 - Added `cross_validation_with_threads`, `find_parameters_with_threads` and the option `--threads`: the results have the same bits for any thread count
 - Added `Model::coefficient`, `Model::intercept`, `Problem::new`, `Parameter::new`, `SolverType::name` and `SolverType::from_name`
 - Added the commands `liblinear-train` and `liblinear-predict` with the options and output files of the C commands, and `--json`
+- Reduced the work of `train`. The result bits stay the same
+- `train` scores the training rows once instead of twice
+- Solvers 5 and 6 keep their columns in one block and need less memory
+- Solver 4 looks up the weights of one feature once
 - Added saved C results for all these calls in `reference/interface`, and a script that makes them again with three builds, one with sanitizers
 - Added a comparison of training time, prediction time and peak memory with LIBLINEAR 2.50 on 20 real dataset and solver pairs
 - Fixed the reference check for the finished port; limited the crate package to library sources, benches, examples and release documents, excluding reference data and tests

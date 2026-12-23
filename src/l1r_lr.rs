@@ -8,7 +8,8 @@
 
 use crate::{
     Error, Feature, Parameter,
-    l1r_l2_svc::{shrink, transpose},
+    columns::Columns,
+    l1r_l2_svc::shrink,
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, swap_at},
 };
 
@@ -49,7 +50,7 @@ pub(crate) fn solve(
     same_len(y.len(), l)?;
     same_len(c.len(), l)?;
     let count = f64::from(u32::try_from(l).map_err(|_| Error::Count { count: l })?);
-    let columns = transpose(rows, n);
+    let columns = Columns::new(rows, n)?;
     let mut index: Vec<_> = (0..n).collect();
     let mut hdiag = vec![0.0; n];
     let mut grad = vec![0.0; n];
@@ -65,18 +66,20 @@ pub(crate) fn solve(
     let mut gmax_old = f64::INFINITY;
     w.fill(0.0);
     let mut w_norm = 0.0;
-    for (column, ((&weight, wpd_j), xjneg)) in columns
+    for (j, ((&weight, wpd_j), xjneg)) in w
         .iter()
-        .zip(w.iter().zip(wpd.iter_mut()).zip(xjneg_sum.iter_mut()))
+        .zip(wpd.iter_mut())
+        .zip(xjneg_sum.iter_mut())
+        .enumerate()
     {
         w_norm += weight.abs();
         *wpd_j = weight;
         #[expect(
             clippy::indexing_slicing,
-            reason = "transpose stores each Problem row index below the shared length of exp_wtx, y and c"
+            reason = "Columns stores each Problem row index below the shared length of exp_wtx, y and c"
         )]
         {
-            for &(i, val) in column {
+            for (i, val) in columns.column(j) {
                 exp_wtx[i] += weight * val;
                 if negative_label(y[i]) {
                     *xjneg += c[i] * val;
@@ -108,13 +111,12 @@ pub(crate) fn solve(
             s = s.checked_add(1).ok_or_else(Error::overflow)?;
             let mut h_j = 1e-12;
             let mut tmp = 0.0;
-            let column = at(&columns, j)?;
             #[expect(
                 clippy::indexing_slicing,
-                reason = "transpose stores each Problem row index below the shared length of d and tau"
+                reason = "Columns stores each Problem row index below the shared length of d and tau"
             )]
             {
-                for &(i, val) in column {
+                for (i, val) in columns.column(j) {
                     h_j += val * val * d[i];
                     tmp += val * tau[i];
                 }
@@ -175,13 +177,12 @@ pub(crate) fn solve(
                 let wpd_j = *at(&wpd, j)?;
                 let weight = *at(w, j)?;
                 let mut g = *at(&grad, j)? + (wpd_j - weight) * 1e-12;
-                let column = at(&columns, j)?;
                 #[expect(
                     clippy::indexing_slicing,
-                    reason = "transpose stores each Problem row index below the shared length of d and xtd"
+                    reason = "Columns stores each Problem row index below the shared length of d and xtd"
                 )]
                 {
-                    for &(i, val) in column {
+                    for (i, val) in columns.column(j) {
                         g += val * d[i] * xtd[i];
                     }
                 }
@@ -232,10 +233,10 @@ pub(crate) fn solve(
                 *at_mut(&mut wpd, j)? += z;
                 #[expect(
                     clippy::indexing_slicing,
-                    reason = "transpose stores each Problem row index below the length of xtd"
+                    reason = "Columns stores each Problem row index below the length of xtd"
                 )]
                 {
-                    for &(i, val) in column {
+                    for (i, val) in columns.column(j) {
                         xtd[i] += z * val;
                     }
                 }
@@ -319,16 +320,16 @@ pub(crate) fn solve(
         }
         if !accepted {
             exp_wtx.fill(0.0);
-            for (column, &weight) in columns.iter().zip(w.iter()) {
+            for (j, &weight) in w.iter().enumerate() {
                 if weight == 0.0 {
                     continue;
                 }
                 #[expect(
                     clippy::indexing_slicing,
-                    reason = "transpose stores each Problem row index below the length of exp_wtx"
+                    reason = "Columns stores each Problem row index below the length of exp_wtx"
                 )]
                 {
-                    for &(row, val) in column {
+                    for (row, val) in columns.column(j) {
                         exp_wtx[row] += weight * val;
                     }
                 }

@@ -8,23 +8,9 @@
 
 use crate::{
     Error, Feature, Parameter,
+    columns::Columns,
     l2r_l2_svc::{same_len, shuffle_prefix, swap_at},
 };
-
-pub(crate) fn transpose(rows: &[&[Feature]], n: usize) -> Vec<Vec<(usize, f64)>> {
-    let mut columns = vec![Vec::new(); n];
-    for (i, row) in rows.iter().enumerate() {
-        for feature in *row {
-            let column = feature.index.wrapping_sub(1);
-            #[expect(
-                clippy::indexing_slicing,
-                reason = "Problem checked that each feature index is in 1 through n"
-            )]
-            columns[column].push((i, feature.value));
-        }
-    }
-    columns
-}
 
 pub(crate) fn shrink(gp: f64, gn: f64, bound: f64, mutated: bool) -> bool {
     // The mutation changes only the first comparison of the source rule.
@@ -37,12 +23,16 @@ fn free_bias(index: usize, n: usize, regularize_bias: bool) -> bool {
 
 #[expect(
     clippy::indexing_slicing,
-    reason = "transpose stores each Problem row index below the shared length of b and c"
+    reason = "Columns stores each Problem row index below the shared length of b and c"
 )]
-fn column_curvature(column: &[(usize, f64)], b: &[f64], c: &[f64]) -> (f64, f64) {
+fn column_curvature(
+    column: impl Iterator<Item = (usize, f64)>,
+    b: &[f64],
+    c: &[f64],
+) -> (f64, f64) {
     let mut g_loss = 0.0;
     let mut h = 0.0;
-    for &(i, val) in column {
+    for (i, val) in column {
         if b[i] > 0.0 {
             let tmp = c[i] * val;
             g_loss -= tmp * b[i];
@@ -54,20 +44,20 @@ fn column_curvature(column: &[(usize, f64)], b: &[f64], c: &[f64]) -> (f64, f64)
 
 #[expect(
     clippy::indexing_slicing,
-    reason = "transpose stores each Problem row index below the length of b"
+    reason = "Columns stores each Problem row index below the length of b"
 )]
-fn add_column(column: &[(usize, f64)], b: &mut [f64], scale: f64) {
-    for &(i, val) in column {
+fn add_column(column: impl Iterator<Item = (usize, f64)>, b: &mut [f64], scale: f64) {
+    for (i, val) in column {
         b[i] += scale * val;
     }
 }
 
 #[expect(
     clippy::indexing_slicing,
-    reason = "transpose stores each Problem row index below the shared length of b and c"
+    reason = "Columns stores each Problem row index below the shared length of b and c"
 )]
 fn column_loss(
-    column: &[(usize, f64)],
+    column: impl Iterator<Item = (usize, f64)>,
     b: &mut [f64],
     c: &[f64],
     d_diff: f64,
@@ -75,7 +65,7 @@ fn column_loss(
 ) -> (f64, f64) {
     let mut loss_old = 0.0;
     let mut loss_new = 0.0;
-    for &(i, val) in column {
+    for (i, val) in column {
         if track_old && b[i] > 0.0 {
             loss_old += c[i] * b[i] * b[i];
         }
@@ -104,21 +94,21 @@ pub(crate) fn solve(
     same_len(y.len(), l)?;
     same_len(c.len(), l)?;
     let count = f64::from(u32::try_from(l).map_err(|_| Error::Count { count: l })?);
-    let mut columns = transpose(rows, n);
+    let mut columns = Columns::new(rows, n)?;
+    columns.scale_rows(y);
     let mut index: Vec<_> = (0..n).collect();
     let mut b = vec![1.0; l];
     let mut xj_sq = vec![0.0; n];
     w.fill(0.0);
-    for (column, (&weight, xj)) in columns.iter_mut().zip(w.iter().zip(xj_sq.iter_mut())) {
+    for (j, (&weight, xj)) in w.iter().zip(xj_sq.iter_mut()).enumerate() {
         #[expect(
             clippy::indexing_slicing,
-            reason = "transpose stores each Problem row index below the shared length of y, b and c"
+            reason = "Columns stores each Problem row index below the shared length of b and c"
         )]
         {
-            for (i, val) in &mut *column {
-                *val *= y[*i];
-                b[*i] -= weight * *val;
-                *xj += c[*i] * *val * *val;
+            for (i, val) in columns.column(j) {
+                b[i] -= weight * val;
+                *xj += c[i] * val * val;
             }
         }
     }
@@ -135,12 +125,12 @@ pub(crate) fn solve(
             // index starts as 0..n and swap keeps every entry in that range.
             #[expect(
                 clippy::indexing_slicing,
-                reason = "index is a permutation of the weight length, and transpose stores each Problem row index below b and c"
+                reason = "index is a permutation of the weight length, and Columns stores each Problem row index below b and c"
             )]
             {
                 let j = index[s];
                 s = s.checked_add(1).ok_or_else(Error::overflow)?;
-                let (mut g_loss, mut h) = column_curvature(&columns[j], &b, c);
+                let (mut g_loss, mut h) = column_curvature(columns.column(j), &b, c);
                 g_loss *= 2.0;
                 let g = g_loss;
                 h *= 2.0;
@@ -207,16 +197,16 @@ pub(crate) fn solve(
                     };
                     let appxcond = xj * d * d + g_loss * d + cond;
                     if appxcond <= 0.0 {
-                        add_column(&columns[j], &mut b, d_diff);
+                        add_column(columns.column(j), &mut b, d_diff);
                         accepted = true;
                         break;
                     }
                     let loss_new = if num_linesearch == 0 {
-                        let (old, new) = column_loss(&columns[j], &mut b, c, d_diff, true);
+                        let (old, new) = column_loss(columns.column(j), &mut b, c, d_diff, true);
                         loss_old = old;
                         new
                     } else {
-                        column_loss(&columns[j], &mut b, c, d_diff, false).1
+                        column_loss(columns.column(j), &mut b, c, d_diff, false).1
                     };
                     cond = cond + loss_new - loss_old;
                     if cond <= 0.0 {
@@ -230,11 +220,11 @@ pub(crate) fn solve(
                 w[j] += d;
                 if !accepted {
                     b.fill(1.0);
-                    for (column, &weight) in columns.iter().zip(w.iter()) {
+                    for (j, &weight) in w.iter().enumerate() {
                         if weight == 0.0 {
                             continue;
                         }
-                        add_column(column, &mut b, -weight);
+                        add_column(columns.column(j), &mut b, -weight);
                     }
                 }
             }

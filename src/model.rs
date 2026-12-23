@@ -310,21 +310,25 @@ impl Model {
         self.predict_rows(problem.rows.iter().map(Vec::as_slice))
     }
 
-    #[expect(
-        clippy::bool_to_int_with_if,
-        reason = "The C branch also selects class 1 for NaN"
-    )]
     pub(crate) fn predict_rows<'a>(
         &self,
         rows: impl ExactSizeIterator<Item = &'a [Feature]>,
     ) -> Result<Vec<f64>, Error> {
-        let scores = self.scores(rows)?;
+        self.predict_scores(&self.scores(rows)?)
+    }
+
+    /// Return the prediction for each row of scores from `decision_values`.
+    #[expect(
+        clippy::bool_to_int_with_if,
+        reason = "The C branch also selects class 1 for NaN"
+    )]
+    pub(crate) fn predict_scores(&self, scores: &[Vec<f64>]) -> Result<Vec<f64>, Error> {
         if self.parameter.solver_type.is_regression() {
-            return column_zero(&scores);
+            return column_zero(scores);
         }
         if self.parameter.solver_type == SolverType::OneclassSvm {
             let mut predictions = Vec::with_capacity(scores.len());
-            for values in &scores {
+            for values in scores {
                 let score = first_score(values)?;
                 predictions.push(if score > 0.0 { 1.0 } else { -1.0 });
             }
@@ -332,7 +336,7 @@ impl Model {
         }
         let labels = self.labels.as_ref().ok_or(Error::MissingLabels)?;
         let mut predictions = Vec::with_capacity(scores.len());
-        for values in &scores {
+        for values in scores {
             let class = if self.nr_class == 2 {
                 let score = first_score(values)?;
                 if score > 0.0 { 0 } else { 1 }
