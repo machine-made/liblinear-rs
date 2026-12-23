@@ -112,10 +112,10 @@ pub use model::Model;
 pub use params::{Parameter, SolverType};
 pub use problem::{Feature, Problem, read_problem};
 pub use select::{
-    ParameterSearch, SearchPath, SearchStep, cross_validation, cross_validation_with_threads,
-    find_parameters, find_parameters_with_threads,
+    ParameterSearch, SearchPath, SearchStep, cross_validation, cross_validation_with_row_weights,
+    cross_validation_with_threads, find_parameters, find_parameters_with_threads,
 };
-pub use train::train;
+pub use train::{train, train_with_row_weights};
 
 #[cfg(test)]
 pub(crate) use train::{

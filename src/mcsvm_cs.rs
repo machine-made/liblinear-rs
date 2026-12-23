@@ -103,6 +103,7 @@ pub(crate) fn solve(
     rows: &[&[Feature]],
     y: &[usize],
     c: &[f64],
+    row_costs: Option<&[f64]>,
     parameter: &Parameter,
     w: &mut [f64],
     random: &mut dyn FnMut() -> u32,
@@ -197,7 +198,10 @@ pub(crate) fn solve(
                     }
                 }
                 let class = *at(y, i)?;
-                let cost = *at(c, class)?;
+                let cost = match row_costs {
+                    Some(costs) => *at(costs, i)?,
+                    None => *at(c, class)?,
+                };
                 let yi = *at(&y_index, i)?;
                 if yi < active {
                     let alpha_class = *at(alpha_i, class)?;
