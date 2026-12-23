@@ -381,15 +381,16 @@ fn fit_curve(points: &[(f64, bool)]) -> Result<(f64, f64), Error> {
             g1 += score * d1;
             g2 += d1;
         }
-        if g1.abs() < 1e-5 && g2.abs() < 1e-5 {
-            break;
-        }
+        // Large scores can cancel in the gradient. So this check comes first.
         let det = h11 * h22 - h21 * h21;
         if !det.is_finite() {
             return Err(Error::input(
                 0,
                 "The scores are too large for the calibration. Use smaller feature values.",
             ));
+        }
+        if g1.abs() < 1e-5 && g2.abs() < 1e-5 {
+            break;
         }
         let slope_step = -(h22 * g1 - h21 * g2) / det;
         let offset_step = -(-h21 * g1 + h11 * g2) / det;
@@ -425,6 +426,9 @@ mod tests {
             let error = fit_curve(&[(far, true), (-far, false), (0.0, true)]).unwrap_err();
             assert!(error.to_string().starts_with("The scores are too large"));
         }
+        // The far scores cancel in the gradient and hide the near ones.
+        let points = [(1.0, true), (-1.0, false), (1e300, true), (1e300, false)];
+        assert!(fit_curve(&points).is_err());
     }
 
     #[test]
