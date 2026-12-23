@@ -14,7 +14,8 @@ mise run check
 ```
 
 The `check` job of the workflow runs this command too, so both have the same
-steps. It needs `g++` for the comparison with the C source.
+steps. The comparison with the C source needs `g++` 13.3 and glibc 2.39, as on
+Ubuntu 24.04. Newer versions give other bits.
 The task stops at the first failure. The `msrv` job stays on CI only.
 
 ## Port code
