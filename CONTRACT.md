@@ -172,7 +172,7 @@ threads for the search, and 1 and 4 threads for cross-validation.
 | `find_parameters`: another solver | No result | Error |
 | Commands: option value that is not a number | Read as 0 | Error |
 | Commands: solver progress during `train` | Printed without `-q` | Not printed |
-| Commands: text of warnings and errors | Its own | Other words, always on standard error |
+| Commands: text of warnings and errors | Its own | Other words, on standard error. The search prints "maximum C reached" with its steps on standard output, as C does |
 | `predict_probability`: not two classes, all probabilities too small for a number | NaN in the row | The limit of the ratios, which adds up to 1. An error if all scores are minus infinity |
 | `predict` without data rows | Prints `-nan%` | Error |
 
