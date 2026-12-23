@@ -286,7 +286,7 @@ fn whole<'a>(problem: &'a Problem, rows: &'a [&'a [Feature]]) -> Data<'a> {
 
 fn score_training_rows(mut model: Model, problem: &Problem) -> Result<Model, Error> {
     model.decision_values = model.decision_values(problem)?;
-    model.predictions = model.predict(problem)?;
+    model.predictions = model.predict_scores(&model.decision_values)?;
     Ok(model)
 }
 

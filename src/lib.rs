@@ -82,6 +82,7 @@
 pub(crate) mod blas;
 #[doc(hidden)]
 pub mod cli;
+mod columns;
 mod dual_l1l2_svc;
 mod dual_lr;
 mod dual_svr;
