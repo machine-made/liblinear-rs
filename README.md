@@ -24,6 +24,10 @@ files, probabilities, cross-validation, parameter search and the two commands.
 [CONTRACT.md](CONTRACT.md) lists each C function with its Rust call, and the
 few places where the crate is stricter than C on purpose.
 
+**Live demo:** [Every word is a push](https://every-word-is-a-push.vercel.app)
+trains this crate in your browser on up to 54,000 research papers and sorts
+your text into 18 fields of science.
+
 ## What it solves
 
 | Solver | Name in LIBLINEAR | Task |

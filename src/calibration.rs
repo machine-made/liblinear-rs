@@ -281,7 +281,7 @@ pub fn calibrate(
         let mut stream = GlibcRand::new(1)?;
         fold.scores(&fold.fit(parameter, &mut || stream.next_u31())?)
     })?;
-    let scores: Vec<Vec<f64>> = scores.concat();
+    let scores: Vec<Vec<f64>> = scores.into_iter().flatten().collect();
     let own_class = (0..folds).flat_map(|fold| {
         let held_out = dealt.iter().filter(move |place| place.fold == fold);
         held_out.map(|place| place.class)
@@ -429,8 +429,9 @@ mod tests {
 
     #[test]
     fn far_scores_give_a_probability() {
-        for (exponent, expected) in [(-1000.0, 1.0), (0.0, 0.5), (1000.0, 0.0)] {
-            assert_eq!(curve(exponent), expected);
+        // These three results are exact, so the bits must be the same.
+        for (exponent, expected) in [(-1000.0, 1.0_f64), (0.0, 0.5), (1000.0, 0.0)] {
+            assert_eq!(curve(exponent).to_bits(), expected.to_bits());
         }
         // 1 - p loses this value. The bound allows for a few rounded steps.
         assert!((curve(100.0) / (-100.0_f64).exp() - 1.0).abs() < 1e-12);
