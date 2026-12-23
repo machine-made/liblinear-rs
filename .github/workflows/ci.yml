@@ -51,3 +51,40 @@ jobs:
           rustup toolchain install "$version" --profile minimal
           cargo "+$version" --version
           cargo "+$version" test --locked --all-features
+
+  # Temporary: finds out why the C program gives other bits on some runners.
+  reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+        copy: [1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the C program with the saved results
+        run: |
+          g++ --version | head -1; ldd --version | head -1; lscpu | grep -E 'Model name|Flags'
+          ls /usr/bin/g++* ; g++ -Q --help=target | grep -E 'march|mtune|mfpmath|mfma'
+          src="reference/driver/ref_driver.cpp vendor/liblinear/linear.cpp vendor/liblinear/newton.cpp $(ls vendor/liblinear/blas/*.c)"
+          for cc in $(ls /usr/bin/g++-[0-9]*); do for level in 0 2; do
+            "$cc" -std=c++11 -O$level -Ivendor/liblinear $src -o "$RUNNER_TEMP/driver"
+            for caps in none -AVX512F -FMA; do
+              bad=""
+              for case in reference/corpus/*.txt; do
+                name="$(basename "$case" .txt)"
+                GLIBC_TUNABLES="glibc.cpu.hwcaps=$caps" "$RUNNER_TEMP/driver" "$case" "$RUNNER_TEMP/out.json" > /dev/null
+                cmp -s "$RUNNER_TEMP/out.json" "reference/golden/O$level/$name.json" || bad="$bad $name"
+              done
+              echo "RESULT $cc -O$level hwcaps=$caps differs:$bad"
+            done
+          done; done
+          LD_DEBUG=bindings "$RUNNER_TEMP/driver" reference/corpus/s00_C_large.txt "$RUNNER_TEMP/out.json" 2>&1 | grep -E 'symbol .(exp|log|log1p|sqrt|pow)' | head
+          cmp "$RUNNER_TEMP/out.json" reference/golden/O2/s00_C_large.json || python3 - <<'P'
+          import json, os
+          a = json.load(open(os.environ["RUNNER_TEMP"] + "/out.json"))["runs"][0]
+          b = json.load(open("reference/golden/O2/s00_C_large.json"))["runs"][0]
+          print(a["weights"][:4], b["weights"][:4])
+          P
