@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Squared hinge loss from `l2r_erm_fun` and `l2r_l2_svc_fun`.
 
+use std::hint::black_box;
+
 use crate::{Error, Feature};
 
 pub(crate) fn same_len(left: usize, right: usize) -> Result<(), Error> {
@@ -34,6 +36,13 @@ pub(crate) fn swap_at<T>(values: &mut [T], i: usize, j: usize) -> Result<(), Err
     }
     values.swap(i, j);
     Ok(())
+}
+
+/// Read the start of the next row early, so that the processor loads the row
+/// while it still works on this one.
+#[inline]
+pub(crate) fn load_early(row: &[Feature]) {
+    black_box(row.first().map(|feature| feature.index));
 }
 
 pub(crate) fn shuffle_prefix<T>(

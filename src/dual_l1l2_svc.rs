@@ -8,7 +8,9 @@
 
 use crate::{
     Error, Feature, Parameter, SolverType,
-    l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at},
+    l2r_l2_svc::{
+        at, at_mut, load_early, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at,
+    },
 };
 
 /// What one step reads and writes for a row. C keeps these values in separate
@@ -81,6 +83,9 @@ pub(crate) fn solve(
         shuffle_prefix(&mut states, active_size, random)?;
         let mut s = 0;
         while s < active_size {
+            if let [_, next, ..] = states.get(s..active_size).unwrap_or_default() {
+                load_early(next.row);
+            }
             let state = at_mut(&mut states, s)?;
             let (yi, alpha_i) = (state.y, state.alpha);
             let mut g = yi * sparse_dot(w, state.row) - 1.0;
