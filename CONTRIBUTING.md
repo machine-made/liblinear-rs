@@ -13,8 +13,8 @@ same commands on your machine before you open the pull request:
 mise run check
 ```
 
-This runs the steps of the `rust` and `semver` jobs of the workflow. It
-also checks the frozen reference with `python3 scripts/check_reference.py`.
+The `check` job of the workflow runs this command too, so both have the same
+steps. It needs `g++` for the comparison with the C source.
 The task stops at the first failure. The `msrv` job stays on CI only.
 
 ## Port code

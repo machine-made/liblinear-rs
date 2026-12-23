@@ -98,7 +98,11 @@ fn be_shrunk(
     Ok(at_bound(alpha, bound) && grad < min_g)
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keep the source loop together.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Keep the source loop together"
+)]
 pub(crate) fn solve(
     rows: &[&[Feature]],
     y: &[usize],

@@ -11,7 +11,7 @@ use crate::{
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at},
 };
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keep the source loop in one place.
+#[expect(clippy::too_many_lines, reason = "Keep the source loop in one place")]
 pub(crate) fn solve(
     rows: &[&[Feature]],
     y: &[f64],

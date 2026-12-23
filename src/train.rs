@@ -395,7 +395,10 @@ fn finite(model: Model) -> Result<Model, Error> {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // The parity checks change one hook each.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The parity checks change one hook each"
+)]
 fn train_core(
     problem: &Problem,
     parameter: &Parameter,
@@ -437,7 +440,11 @@ fn score_training_rows(mut model: Model, problem: &Problem) -> Result<Model, Err
     Ok(model)
 }
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // Keep the dispatch together.
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "Keep the dispatch together"
+)]
 fn fit_core(
     problem: &Data<'_>,
     parameter: &Parameter,
@@ -776,7 +783,10 @@ fn train_regression(
     Ok(model)
 }
 
-#[allow(clippy::cast_possible_truncation)] // Validation requires exact i32 labels.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Validation requires exact i32 labels"
+)]
 pub(crate) fn group_classes(problem: &Data<'_>) -> Result<(Vec<i32>, Vec<Vec<usize>>), Error> {
     let mut labels = Vec::new();
     let mut groups: Vec<Vec<usize>> = Vec::new();
@@ -800,7 +810,10 @@ pub(crate) fn group_classes(problem: &Data<'_>) -> Result<(Vec<i32>, Vec<Vec<usi
     Ok((labels, groups))
 }
 
-#[allow(clippy::too_many_lines)] // Keep the input checks in source order.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep the input checks in source order"
+)]
 pub(crate) fn validate(problem: &Problem, parameter: &Parameter) -> Result<(), Error> {
     if !parameter.eps.is_finite() || parameter.eps <= 0.0 {
         return Err(Error::input(
