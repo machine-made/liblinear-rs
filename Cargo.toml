@@ -108,6 +108,13 @@ path = "tests/proptest.rs"
 [workspace]
 exclude = ["fuzz"]
 
+# Quick rebuilds only: `cargo build --profile quick`. Do not publish or time this build.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "deny"
