@@ -1,8 +1,8 @@
 # LIBLINEAR port contract
 
 This contract uses LIBLINEAR 2.50 and the saved reference results. The Rust
-crate has types, a case reader, and training and prediction for solvers
-0 through 7, 11 through 13, and 21. All 12 solver numbers are supported.
+crate has training and prediction for solvers 0 through 7, 11 through 13, and
+21, and the other calls of the C interface. All 12 solver numbers are supported.
 
 ## Common call and inputs
 
@@ -120,6 +120,51 @@ An empty feature list in a row is allowed when the declared feature count
 is positive. A one-row problem is valid and returns one row of decision
 values and one prediction. Its weights must match the saved one-row case;
 no new numeric shortcut is specified here.
+
+## The C interface
+
+Each function of `linear.h` and its Rust call. "Compared" names the saved C
+result in `reference/interface` that a test compares.
+
+| C | Rust | Compared |
+| --- | --- | --- |
+| `train` | `train` | Weights and scores by bits (the solver sections below) |
+| `cross_validation` | `cross_validation` | Targets by bits, 2 folds, 5 folds and one row per fold |
+| `find_parameters` | `find_parameters` | C, p and score by bits; the printed steps by bytes |
+| `predict_values`, `predict` | `Model::decision_values`, `Model::predict` | By bits |
+| `predict_probability` | `Model::predict_probability` | By bits |
+| `save_model`, `load_model` | `Model::save`, `Model::load`, `Model::to_text`, `Model::from_text` | File bytes |
+| `get_nr_feature`, `get_nr_class`, `get_labels` | Fields `nr_feature`, `nr_class`, `labels` | Through the model file |
+| `get_decfun_coef`, `get_decfun_bias` | `Model::coefficient`, `Model::intercept` | By bits; `None` where C returns 0 for a missing entry |
+| `get_decfun_rho` | Field `rho` | By bits |
+| `check_parameter` | `train` returns the error | Messages in the table above |
+| `check_probability_model`, `check_regression_model` | `SolverType::has_probability`, `SolverType::is_regression` | Through the calls that use them |
+| `check_oneclass_model` | `parameter.solver_type == SolverType::OneclassSvm` | Not needed |
+| `free_model_content`, `free_and_destroy_model`, `destroy_param` | Left out: Rust frees owned values | Not needed |
+| `set_print_string_function` | Left out: the library does not print | Not needed |
+| Commands `train`, `predict` | `liblinear-train`, `liblinear-predict` | Model file, prediction file and result lines by bytes, 18 command lines |
+
+`cross_validation` and `find_parameters` start the random stream at seed 1 in
+each call, as a new C process does. In cross-validation, one stream serves the
+row order and then all fits. `find_parameters` returns all steps, so a caller
+can draw the search.
+
+### Differences from C, on purpose
+
+| Input or output | C | Rust |
+| --- | --- | --- |
+| Data value: text after the last pair, hexadecimal, infinite or NaN | Accepted or ignored | Error with the line number |
+| Data value so small that `strtod` reports a range error | Error | Read as the nearest number |
+| Data file with no row or no feature | Undefined, or a model without use | Error |
+| Model file: repeated or missing key, extra text, sizes that do not agree | Undefined or ignored | Error |
+| Model file: training options | Not set | C defaults of the solver |
+| `cross_validation` with fewer than 2 folds or rows | Undefined | Error |
+| `find_parameters`: features so large that the first C is 0 | Trains with C = 0 | Error |
+| `find_parameters`: solver 11, `start_p` given, all targets zero | Undefined cast | Starts at the last of the 20 steps |
+| `find_parameters`: another solver | No result | Error |
+| Commands: option value that is not a number | Read as 0 | Error |
+| Commands: solver progress during `train` | Printed without `-q` | Not printed |
+| `predict` without data rows | Prints `-nan%` | Error |
 
 ## Bounds errors
 
@@ -786,4 +831,4 @@ No speed claim is made.
 
 ## Hand-run checks
 
-Run the heavy checks by hand. Fuzzing feeds bytes to the case reader, to training and to prediction. Proofs check the weight index bounds, the random stream indices and one feature index rule. Miri runs the determinism test and the random and BLAS tests. Mutation checks that the tests reject a changed solver. These checks do not run on every change.
+Run the heavy checks by hand. Fuzzing feeds bytes to the case reader, the LIBSVM reader and the model file reader, to training and to prediction. Proofs check the weight index bounds, the random stream indices and one feature index rule. Miri runs the determinism test and the random and BLAS tests. Mutation checks that the tests reject a changed solver. These checks do not run on every change.

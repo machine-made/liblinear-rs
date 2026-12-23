@@ -2,7 +2,9 @@
 
 The LIBLINEAR 2.50 reference is frozen. The Rust crate has a contract for all
 12 solvers, exact comparison rules, input and output types, and a case file
-reader. All 12 solvers can train and predict.
+reader. All 12 solvers can train and predict. The other calls of the C
+interface are present and compared: data and model files, probabilities,
+cross-validation, parameter search and the commands.
 Solvers 0 through 7 match 14, 14, 15, 13, 14, 14, 14 and 13 frozen cases.
 Solvers 11, 12 and 13 match 13, 12 and 12 frozen cases. Solver 21 matches
 all 11 frozen cases, including rho. All fields are
@@ -58,7 +60,7 @@ from that zero spread and require a new measurement before a change.
 
 ## Next
 
-Run the fuzz and mutation checks. Then add model save and load.
+Prepare the first release.
 
 ## Limits
 

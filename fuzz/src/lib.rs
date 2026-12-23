@@ -207,3 +207,18 @@ pub fn predict_rows(rows: Vec<Vec<Feature>>) {
         let _ = model.predict(&problem);
     }
 }
+
+pub fn score(model: &Model, rows: Vec<Vec<Feature>>) {
+    let problem = Problem {
+        solvers: vec![model.parameter.solver_type],
+        parameter: model.parameter.clone(),
+        nr_feature: 1,
+        bias: -1.0,
+        labels: vec![1.0; rows.len()],
+        rows,
+    };
+    let _ = model.predict(&problem);
+    let _ = model.predict_probability(&problem);
+    let _ = model.coefficient(1, 0);
+    let _ = model.intercept(0);
+}

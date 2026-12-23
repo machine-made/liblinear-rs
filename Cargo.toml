@@ -72,6 +72,10 @@ name = "problem"
 path = "tests/problem.rs"
 
 [[test]]
+name = "interface"
+path = "tests/interface.rs"
+
+[[test]]
 name = "libm"
 path = "tests/libm.rs"
 
@@ -96,6 +100,9 @@ unsafe_code = "deny"
 missing_docs = "deny"
 # Proof harnesses use cfg(kani). Declare it so the stable build accepts the attribute.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(kani_slow)'] }
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

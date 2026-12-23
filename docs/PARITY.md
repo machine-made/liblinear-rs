@@ -12,7 +12,22 @@ is [reference/parity/solver2.json](../reference/parity/solver2.json). Tests also
 check two extra C reference cases, initial weights and prediction ties.
 CI runs these commands on pull requests and manual runs.
 
-Heavy checks run by hand. They fuzz the case reader, training and prediction. They prove the weight index bounds, the random stream indices and one feature index rule. They run Miri on the determinism test and on the random and BLAS tests. They mutate the solvers. These checks do not run on every change.
+Heavy checks run by hand. They fuzz the file readers, training and prediction. They prove the weight index bounds, the random stream indices and one feature index rule. They run Miri on the determinism test and on the random and BLAS tests. They mutate the solvers. These checks do not run on every change.
+
+The calls around training have their own saved C results in
+`reference/interface`: 10 cases with 50 case and solver pairs, 18 command lines
+and 2500 numbers printed by C. The cases cover two, four and one class, bias on,
+off, zero and free, class weights, feature values that end in zeros, zero
+targets, and one row per fold. `tests/interface.rs` requires equal bytes for
+model files, prediction files and result lines, and equal bits for
+probabilities, weights by class, cross-validation targets and search results.
+All are equal. The C source gives the same files at `-O0`, at `-O2` and with the
+address and undefined-behaviour sanitizers. Run it again with:
+
+```sh
+python3 scripts/check_interface.py
+cargo nextest run --locked --test interface
+```
 
 The frozen 2.50 source uses line-search Newton with preconditioned CG.
 `src/tron.rs` keeps that algorithm and the C BLAS operation order. The source

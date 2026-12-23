@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added a reader for LIBSVM data files: `read_libsvm`, `parse_libsvm`, and `Model::read_libsvm` for rows to score with a model
+- Added model files with the same bytes as C LIBLINEAR 2.50: `Model::save`, `Model::load`, `Model::to_text` and `Model::from_text`
+- Added `Model::predict_probability` for the logistic regression solvers 0, 6 and 7
+- Added `cross_validation` and `find_parameters` with the row order, the warm starts and the results of C
+- Added `Model::coefficient`, `Model::intercept`, `Problem::new`, `Parameter::new`, `SolverType::name` and `SolverType::from_name`
+- Added the commands `liblinear-train` and `liblinear-predict` with the options and output files of the C commands, and `--json`
+- Added saved C results for all these calls in `reference/interface`, and a script that makes them again with three builds, one with sanitizers
 - Added a comparison of training time, prediction time and peak memory with LIBLINEAR 2.50 on 20 real dataset and solver pairs
 - Fixed the reference check for the finished port; limited the crate package to library sources, benches, examples and release documents, excluding reference data and tests
 ## 0.0.1

@@ -6,7 +6,7 @@ edition = "2024"
 rust-version = "1.99.1"
 publish = false
 license = "BSD-3-Clause"
-description = "Fuzz targets for the case reader, training and prediction"
+description = "Fuzz targets for the file readers, training and prediction"
 
 [package.metadata]
 cargo-fuzz = true
@@ -30,3 +30,11 @@ path = "fuzz_targets/train.rs"
 [[bin]]
 name = "predict"
 path = "fuzz_targets/predict.rs"
+
+[[bin]]
+name = "libsvm"
+path = "fuzz_targets/libsvm.rs"
+
+[[bin]]
+name = "model_file"
+path = "fuzz_targets/model_file.rs"
