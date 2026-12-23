@@ -5,8 +5,12 @@ unchanged from LIBSVM. Builds with `-O0` and `-O2` write the same bytes. Run
 this in the repository folder after a build of the tests:
 
 ```sh
-g++ -x c++ -std=c++11 -O2 tests/fixtures/sigmoid_table.c -o target/sigmoid_table
-target/sigmoid_table > tests/fixtures/sigmoid_table.json
+for level in 0 2; do
+  g++ -x c++ -std=c++11 -O$level tests/fixtures/sigmoid_table.c -o target/sigmoid_table
+  target/sigmoid_table > target/sigmoid_table_O$level.json
+done
+cmp target/sigmoid_table_O0.json target/sigmoid_table_O2.json
+cp target/sigmoid_table_O2.json tests/fixtures/sigmoid_table.json
 ```
 
 `row_weights.json` comes from a changed copy of the C source. Make or check it
