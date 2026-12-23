@@ -151,15 +151,6 @@ impl<'a> Objective<'a> {
             }
         }
     }
-
-    // The parent C class has this full transpose call for other losses.
-    #[allow(dead_code)]
-    fn xtv(&self, v: &[f64], out: &mut [f64]) {
-        out.fill(0.0);
-        for (row, &coef) in self.rows.iter().zip(v) {
-            sparse_axpy(coef, row, out);
-        }
-    }
 }
 
 impl crate::tron::Objective for Objective<'_> {
@@ -253,7 +244,7 @@ impl crate::tron::Objective for Objective<'_> {
         }
     }
 
-    #[allow(clippy::assign_op_pattern)] // Keep the C operand order.
+    #[expect(clippy::assign_op_pattern, reason = "Keep the C operand order")]
     fn hv(&self, s: &[f64], hs: &mut [f64]) {
         hs.fill(0.0);
         let n = self.rows.len();
@@ -283,7 +274,7 @@ impl crate::tron::Objective for Objective<'_> {
         }
     }
 
-    #[allow(clippy::manual_midpoint)] // Keep the C sum and division order.
+    #[expect(clippy::manual_midpoint, reason = "Keep the C sum and division order")]
     fn linesearch_and_update(&mut self, w: &mut [f64], s: &[f64], f: &mut f64, g: &[f64]) -> f64 {
         let mut alpha = 1.0;
         let mut sts = 0.0;

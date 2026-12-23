@@ -92,7 +92,7 @@ pub fn dnrm2(x: &[f64]) -> f64 {
 }
 
 /// Scale each entry with the C groups of five.
-#[allow(clippy::assign_op_pattern)] // Keep the C operand order.
+#[expect(clippy::assign_op_pattern, reason = "Keep the C operand order")]
 pub fn dscal(a: f64, x: &mut [f64]) {
     let (groups, tail) = x.as_chunks_mut::<5>();
     for group in groups {

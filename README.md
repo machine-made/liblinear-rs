@@ -236,6 +236,10 @@ Send changes as pull requests; [CONTRIBUTING.md](CONTRIBUTING.md) lists the
 gates. Report a vulnerability privately, as described in
 [SECURITY.md](SECURITY.md).
 
+## Other Rust ports
+
+[`minuit2-rs`](https://github.com/machine-made/minuit2-rs) (function minimization), [`libsvm-rs`](https://github.com/machine-made/libsvm-rs) (support vector machines), [`osqp-rs`](https://github.com/machine-made/osqp-rs) (convex quadratic programs).
+
 ## Licence
 
 BSD-3-Clause, the licence of the original LIBLINEAR. See [LICENSE](LICENSE)
