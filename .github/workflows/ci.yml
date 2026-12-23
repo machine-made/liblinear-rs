@@ -52,39 +52,32 @@ jobs:
           cargo "+$version" --version
           cargo "+$version" test --locked --all-features
 
-  # Temporary: finds out why the C program gives other bits on some runners.
+  # Temporary: finds out why g++ 15 gives other bits on Ubuntu 26.04 runners.
   reference:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
-        copy: [1, 2, 3, 4]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - name: Compare the C program with the saved results
         run: |
-          g++ --version | head -1; ldd --version | head -1; lscpu | grep -E 'Model name|Flags'
-          ls /usr/bin/g++* ; g++ -Q --help=target | grep -E 'march|mtune|mfpmath|mfma'
-          src="reference/driver/ref_driver.cpp vendor/liblinear/linear.cpp vendor/liblinear/newton.cpp $(ls vendor/liblinear/blas/*.c)"
-          for cc in $(ls /usr/bin/g++-[0-9]*); do for level in 0 2; do
-            "$cc" -std=c++11 -O$level -Ivendor/liblinear $src -o "$RUNNER_TEMP/driver"
-            for caps in none -AVX512F -FMA; do
-              bad=""
-              for case in reference/corpus/*.txt; do
-                name="$(basename "$case" .txt)"
-                GLIBC_TUNABLES="glibc.cpu.hwcaps=$caps" "$RUNNER_TEMP/driver" "$case" "$RUNNER_TEMP/out.json" > /dev/null
-                cmp -s "$RUNNER_TEMP/out.json" "reference/golden/O$level/$name.json" || bad="$bad $name"
-              done
-              echo "RESULT $cc -O$level hwcaps=$caps differs:$bad"
-            done
-          done; done
-          LD_DEBUG=bindings "$RUNNER_TEMP/driver" reference/corpus/s00_C_large.txt "$RUNNER_TEMP/out.json" 2>&1 | grep -E 'symbol .(exp|log|log1p|sqrt|pow)' | head
-          cmp "$RUNNER_TEMP/out.json" reference/golden/O2/s00_C_large.json || python3 - <<'P'
-          import json, os
-          a = json.load(open(os.environ["RUNNER_TEMP"] + "/out.json"))["runs"][0]
-          b = json.load(open("reference/golden/O2/s00_C_large.json"))["runs"][0]
-          print(a["weights"][:4], b["weights"][:4])
-          P
+          cd "$GITHUB_WORKSPACE"
+          env | grep -iE 'flag|gcc|cpath|library_path|compiler' || true
+          dpkg -l | grep -E ' (g\+\+-1[345]|gcc-1[345]|cpp-1[345]|libc6|libc6-dev|binutils|libstdc\+\+6) ' | awk '{print "PKG",$2,$3}'
+          t="$RUNNER_TEMP"; blas="$(ls vendor/liblinear/blas/*.c)"
+          try() { # label, then the object files
+            g++-15 "${@:2}" -o "$t/driver"; bad=""
+            for case in reference/corpus/s00_*.txt; do
+              "$t/driver" "$case" "$t/out.json" > /dev/null
+              cmp -s "$t/out.json" "reference/golden/O2/$(basename "$case" .txt).json" || bad="$bad $(basename "$case" .txt)"
+            done; echo "RESULT $1 differs:$(wc -w <<< "$bad")"
+          }
+          for l in 0 1 2; do for f in reference/driver/ref_driver.cpp vendor/liblinear/linear.cpp vendor/liblinear/newton.cpp $blas; do
+            g++-15 -std=c++11 -O$l -Ivendor/liblinear -c "$f" -o "$t/$(basename "$f").$l.o"; done; done
+          names="ref_driver.cpp linear.cpp newton.cpp daxpy.c ddot.c dnrm2.c dscal.c"
+          try "all O1" $(for n in $names; do echo "$t/$n.1.o"; done)
+          for one in $names; do try "O2, but $one O0" $(for n in $names; do [ $n = $one ] && echo "$t/$n.0.o" || echo "$t/$n.2.o"; done); done
+          for flag in -fno-tree-vectorize -fno-tree-slp-vectorize -fno-tree-loop-vectorize -ffp-contract=off -fno-builtin -fno-tree-reassoc -fno-ipa-cp -fno-inline -fexcess-precision=standard; do
+            try "O2 $flag" -std=c++11 -O2 $flag -Ivendor/liblinear reference/driver/ref_driver.cpp vendor/liblinear/linear.cpp vendor/liblinear/newton.cpp $blas
+          done
+          for n in $names; do echo "OBJ $n $(gzip -9c "$t/$n.2.o" | base64 -w0)"; done
