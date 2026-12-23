@@ -6,10 +6,12 @@
 
 use std::{
     fmt::Write as _,
-    fs::{self, File},
-    io::{BufWriter, Write},
-    path::Path,
+    fs::{self, File, OpenOptions},
+    io::{self, BufWriter, ErrorKind, Write},
+    path::{Path, PathBuf},
+    process,
     str::{FromStr, SplitAsciiWhitespace},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use crate::{Error, Model, Parameter, SolverType, format::general};
@@ -19,6 +21,15 @@ impl Model {
     ///
     /// The file holds the solver, the labels, the bias, rho and the weights.
     /// It does not hold the training options or the training scores.
+    ///
+    /// The model goes to a new file in the same folder, which then takes the
+    /// name. A failed write leaves an existing model as it was. The new file
+    /// keeps the permissions of the old one. In these cases the model is
+    /// written in place, as in C, and a failed write leaves an incomplete file:
+    ///
+    /// - The path is a link, a device or a pipe, such as `/dev/stdout`. A link
+    ///   stays, and the file it points to gets the model.
+    /// - The folder does not allow a new file.
     ///
     /// # Errors
     ///
@@ -40,9 +51,12 @@ impl Model {
             action: "write the model file",
             source,
         };
-        let mut output = BufWriter::new(File::create(path).map_err(failed)?);
-        self.write_text(&mut output).map_err(failed)?;
-        output.flush().map_err(failed)
+        replace_file(path.as_ref(), |file| {
+            let mut output = BufWriter::new(file);
+            self.write_text(&mut output)?;
+            output.flush()
+        })
+        .map_err(failed)
     }
 
     /// Return the text that [`Model::save`] writes.
@@ -248,6 +262,59 @@ impl Model {
     }
 }
 
+/// Write a file so that its name never shows an incomplete one.
+fn replace_file(path: &Path, write: impl FnOnce(&File) -> io::Result<()>) -> io::Result<()> {
+    // This call does not follow a link, so a link is not a file here.
+    let permissions = match fs::symlink_metadata(path) {
+        Ok(old) if old.is_file() => {
+            // A file that refuses writing must also refuse a replacement.
+            OpenOptions::new().write(true).open(path)?;
+            Some(old.permissions())
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        _ => return write(&File::create(path)?),
+    };
+    let (file, temporary) = match temporary_file(path) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            return write(&File::create(path)?);
+        }
+        result => result?,
+    };
+    let result = write(&file)
+        .and_then(|()| permissions.map_or(Ok(()), |old| file.set_permissions(old)))
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&temporary, path));
+    if result.is_err() {
+        // The first error is the one to report.
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn temporary_file(path: &Path) -> io::Result<(File, PathBuf)> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    loop {
+        let number = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".liblinear-{}-{number}.tmp", process::id());
+        let temporary = path.with_file_name(name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            // A stopped process with the same number can leave a file.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            result => return result.map(|file| (file, temporary)),
+        }
+    }
+}
+
 fn push_row(text: &mut String, row: &[f64]) {
     for &weight in row {
         text.push_str(&general(weight, 17));
@@ -287,4 +354,64 @@ fn size_error() -> Error {
         0,
         "The weight count does not fit the class and feature counts. Save the model again.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "The tests use their own folder")]
+
+    use super::replace_file;
+    use std::{
+        fs,
+        io::{Error, Write},
+        path::PathBuf,
+        process,
+    };
+
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("liblinear-{}-{name}", process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_old_file() {
+        let folder = folder("failed");
+        let path = folder.join("model");
+        for old in [None, Some("old")] {
+            if let Some(old) = old {
+                fs::write(&path, old).unwrap();
+            }
+            let result = replace_file(&path, |mut file| {
+                file.write_all(b"half")?;
+                Err(Error::other("full"))
+            });
+            assert_eq!(result.unwrap_err().to_string(), "full");
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), old);
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), old.iter().count());
+        }
+        replace_file(&path, |mut file| file.write_all(b"new")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_and_permissions_stay() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let folder = folder("links");
+        let (path, link) = (folder.join("model"), folder.join("link"));
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink(&path, &link).unwrap();
+        for (target, text) in [(&path, "one"), (&link, "two")] {
+            replace_file(target, |mut file| file.write_all(text.as_bytes())).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o640);
+            assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

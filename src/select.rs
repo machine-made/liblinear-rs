@@ -88,12 +88,13 @@ pub fn cross_validation_with_threads(
 ) -> Result<Vec<f64>, Error> {
     validate(problem, parameter)?;
     let mut stream = GlibcRand::new(1)?;
-    let folds = split(problem, folds, &mut stream)?;
+    let order = random_order(problem.rows.len(), folds, &mut stream)?;
+    let folds = split(problem, &order, folds)?;
     let mut targets = vec![0.0; problem.rows.len()];
     if draws_no_random_numbers(parameter.solver_type) {
         let predictions = in_order(threads, folds.len(), |i| {
             let fold = folds.get(i).ok_or_else(|| Error::index(i, folds.len()))?;
-            fold.predict(&fit(&fold.data(problem), parameter, &mut || 0)?)
+            fold.predict(&fold.fit(parameter, &mut || 0)?)
         })?;
         for (fold, predictions) in folds.iter().zip(predictions) {
             fold.store(predictions, &mut targets)?;
@@ -101,7 +102,7 @@ pub fn cross_validation_with_threads(
         return Ok(targets);
     }
     for fold in &folds {
-        let model = fit(&fold.data(problem), parameter, &mut || stream.next_u31())?;
+        let model = fold.fit(parameter, &mut || stream.next_u31())?;
         fold.store(fold.predict(&model)?, &mut targets)?;
     }
     Ok(targets)
@@ -275,7 +276,8 @@ pub fn find_parameters_with_threads(
     };
     validate(problem, &trial)?;
     let mut stream = GlibcRand::new(1)?;
-    let folds = split(problem, folds, &mut stream)?;
+    let order = random_order(problem.rows.len(), folds, &mut stream)?;
+    let folds = split(problem, &order, folds)?;
     if !regression {
         let start = start_c.unwrap_or_else(|| smallest_c(problem, &trial));
         let path = search_c(
@@ -354,26 +356,40 @@ fn first_p_step(start_p: Option<f64>, largest_p: f64) -> u32 {
     })
 }
 
-/// One group of held-out rows and the rows to train on.
+/// One group of held-out rows. All other rows train the model.
+///
+/// It holds places in the problem and not copies, so many folds need little memory.
 struct Fold<'a> {
-    labels: Vec<f64>,
-    rows: Vec<&'a [Feature]>,
-    held_out: Vec<usize>,
-    held_out_rows: Vec<&'a [Feature]>,
+    problem: &'a Problem,
+    before: &'a [usize],
+    held_out: &'a [usize],
+    after: &'a [usize],
 }
 
-impl<'a> Fold<'a> {
-    fn data(&'a self, problem: &Problem) -> Data<'a> {
-        Data {
-            nr_feature: problem.nr_feature,
-            bias: problem.bias,
-            labels: &self.labels,
-            rows: &self.rows,
+impl Fold<'_> {
+    fn fit(&self, parameter: &Parameter, next: &mut dyn FnMut() -> u32) -> Result<Model, Error> {
+        let mut labels = Vec::with_capacity(self.problem.rows.len());
+        let mut rows = Vec::with_capacity(self.problem.rows.len());
+        for &index in self.before.iter().chain(self.after) {
+            labels.push(*get(&self.problem.labels, index)?);
+            rows.push(get(&self.problem.rows, index)?.as_slice());
         }
+        let data = Data {
+            nr_feature: self.problem.nr_feature,
+            bias: self.problem.bias,
+            labels: &labels,
+            rows: &rows,
+        };
+        fit(&data, parameter, next)
     }
 
     fn predict(&self, model: &Model) -> Result<Vec<f64>, Error> {
-        model.predict_rows(self.held_out_rows.iter().copied())
+        let rows: Vec<&[Feature]> = self
+            .held_out
+            .iter()
+            .map(|&index| Ok(get(&self.problem.rows, index)?.as_slice()))
+            .collect::<Result<_, Error>>()?;
+        model.predict_rows(rows.into_iter())
     }
 
     /// Put the prediction for each held-out row at the place of that row.
@@ -388,16 +404,17 @@ impl<'a> Fold<'a> {
     }
 }
 
-fn split<'a>(
-    problem: &'a Problem,
-    folds: usize,
-    stream: &mut GlibcRand,
-) -> Result<Vec<Fold<'a>>, Error> {
-    let count = problem.rows.len();
+fn get<T>(items: &[T], index: usize) -> Result<&T, Error> {
+    items
+        .get(index)
+        .ok_or_else(|| Error::index(index, items.len()))
+}
+
+/// Return the row places in the random order of C.
+fn random_order(count: usize, folds: usize, stream: &mut GlibcRand) -> Result<Vec<usize>, Error> {
     if folds < 2 || count < 2 {
         return Err(Error::input(0, "Use at least two folds and two data rows."));
     }
-    let folds = folds.min(count);
     let mut order: Vec<usize> = (0..count).collect();
     for i in 0..count {
         let left = count.checked_sub(i).ok_or_else(Error::overflow)?;
@@ -406,6 +423,16 @@ fn split<'a>(
             .ok_or_else(Error::overflow)?;
         order.swap(i, i.checked_add(step).ok_or_else(Error::overflow)?);
     }
+    Ok(order)
+}
+
+fn split<'a>(
+    problem: &'a Problem,
+    order: &'a [usize],
+    folds: usize,
+) -> Result<Vec<Fold<'a>>, Error> {
+    let count = order.len();
+    let folds = folds.min(count);
     let start = |i: usize| {
         i.checked_mul(count)
             .and_then(|product| product.checked_div(folds))
@@ -414,31 +441,15 @@ fn split<'a>(
     (0..folds)
         .map(|i| {
             let (begin, end) = (start(i)?, start(i.saturating_add(1))?);
-            let mut fold = Fold {
-                labels: Vec::with_capacity(count),
-                rows: Vec::with_capacity(count),
-                held_out: Vec::new(),
-                held_out_rows: Vec::new(),
-            };
-            for (place, &index) in order.iter().enumerate() {
-                let row = problem
-                    .rows
-                    .get(index)
-                    .ok_or_else(|| Error::index(index, count))?;
-                if (begin..end).contains(&place) {
-                    fold.held_out.push(index);
-                    fold.held_out_rows.push(row);
-                } else {
-                    fold.rows.push(row);
-                    fold.labels.push(
-                        *problem
-                            .labels
-                            .get(index)
-                            .ok_or_else(|| Error::index(index, count))?,
-                    );
-                }
-            }
-            Ok(fold)
+            let outside = || Error::index(end, count);
+            let (front, after) = order.split_at_checked(end).ok_or_else(outside)?;
+            let (before, held_out) = front.split_at_checked(begin).ok_or_else(outside)?;
+            Ok(Fold {
+                problem,
+                before,
+                held_out,
+                after,
+            })
         })
         .collect()
 }
@@ -509,7 +520,7 @@ fn search_c(
                 ..parameter.clone()
             };
             // The primal solvers of the search do not draw random numbers.
-            let model = fit(&fold.data(problem), &trial, &mut || 0)?;
+            let model = fold.fit(&trial, &mut || 0)?;
             let predictions = fold.predict(&model)?;
             let changed = trial.init_sol.is_some_and(|old| {
                 let mut difference = 0.0;

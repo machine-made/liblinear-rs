@@ -23,7 +23,8 @@ use crate::{
 
 /// Read a LIBSVM data file.
 ///
-/// The feature count is the largest index in the file.
+/// The feature count is the largest index in the file. As in C, a model has a
+/// weight for each index up to it, so one large index makes a large model.
 /// Set `bias` to a nonnegative number to add a bias feature to each row.
 /// The returned problem holds the C default parameters for solver 1.
 ///

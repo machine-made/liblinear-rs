@@ -86,6 +86,8 @@ Example:
 
 /// Why a command stopped.
 enum Stop {
+    Help,
+    Version,
     Usage(String),
     Failed(Error),
     Output(io::Error),
@@ -141,31 +143,28 @@ fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let has = |names: &[&str]| {
-        arguments
-            .iter()
-            .any(|argument| names.iter().any(|name| argument == name))
+    let result = command(arguments, out, err);
+    let mut fail = |message: &str| {
+        // No channel is left if the error stream fails.
+        let _ = writeln!(err, "ERROR: {message}");
+        ExitCode::FAILURE
     };
-    let result = if has(&["-h", "--help"]) {
-        out.write_all(help.as_bytes()).map_err(Stop::Output)
-    } else if has(&["--version"]) {
-        writeln!(out, "{name} {}", env!("CARGO_PKG_VERSION")).map_err(Stop::Output)
-    } else {
-        command(arguments, out, err)
-    };
-    let message = match result.and_then(|()| out.flush().map_err(Stop::Output)) {
-        Ok(()) => return ExitCode::SUCCESS,
-        Err(Stop::Usage(message)) => format!("{message}\nRun {name} --help for the options."),
-        Err(Stop::Failed(error)) => error.to_string(),
-        // The reader of a pipe can stop early. That is not a failure to report.
-        Err(Stop::Output(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
-            return ExitCode::FAILURE;
+    let written = match result {
+        Ok(()) => Ok(()),
+        Err(Stop::Help) => out.write_all(help.as_bytes()),
+        Err(Stop::Version) => writeln!(out, "{name} {}", env!("CARGO_PKG_VERSION")),
+        Err(Stop::Output(error)) => Err(error),
+        Err(Stop::Usage(message)) => {
+            return fail(&format!("{message}\nRun {name} --help for the options."));
         }
-        Err(Stop::Output(error)) => format!("Cannot write the output. ({error})"),
+        Err(Stop::Failed(error)) => return fail(&error.to_string()),
     };
-    // No channel is left if the error stream fails.
-    let _ = writeln!(err, "ERROR: {message}");
-    ExitCode::FAILURE
+    match written.and_then(|()| out.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        // The reader of a pipe can stop early. That is not a failure to report.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::FAILURE,
+        Err(error) => fail(&format!("Cannot write the output. ({error})")),
+    }
 }
 
 /// Walk through options. The first word without a dash ends them.
@@ -251,6 +250,8 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
             "-R" => result.parameter.regularize_bias = false,
             "-q" => result.quiet = true,
             "--threads" => result.threads = options.value(option)?,
+            "-h" | "--help" => return Err(Stop::Help),
+            "--version" => return Err(Stop::Version),
             "--json" => result.json = true,
             _ => {
                 let label = option
@@ -495,6 +496,8 @@ fn predict_command(
                 }
             }
             "-q" => quiet = true,
+            "-h" | "--help" => return Err(Stop::Help),
+            "--version" => return Err(Stop::Version),
             "--json" => json = true,
             _ => return Err(unknown(option)),
         }

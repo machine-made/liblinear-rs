@@ -18,9 +18,10 @@ from pathlib import Path
 from check_interface import CORE, ENV, ROOT, VENDOR, build
 
 REGRESSION = (11, 12, 13)
+Run = tuple[str, list[str], list[str], str]
 
 
-def make_run(rng):
+def make_run(rng: random.Random) -> Run:
     """Return the data text, the options, the predict options and the kind."""
     solver = rng.choice([0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 21])
     classes = rng.choice([2, 2, 3, 5])
@@ -29,7 +30,7 @@ def make_run(rng):
     if rng.random() < 0.3:
         scales = [10 ** rng.uniform(-2, 2) for _ in scales]
     # The first row holds the last feature, so the data has the full width.
-    lines = []
+    lines: list[str] = []
     for row in range(rng.randrange(8, 150)):
         regression = solver in REGRESSION
         label = repr(rng.gauss(0, 3)) if regression else str(rng.randrange(classes) * 2 - 1)
@@ -54,14 +55,14 @@ def make_run(rng):
     return "\n".join(lines) + "\n", options, ["-b", "1"] if probability else [], kind
 
 
-def results(folder, train, predict, run):
+def results(folder: Path, train: Path, predict: Path, run: Run) -> list[int | bytes | None]:
     text, options, predict_options, kind = run
     folder.mkdir()
     (folder / "data").write_text(text)
-    commands = [[train, *options, "data", "model"]]
+    commands: list[list[str | Path]] = [[train, *options, "data", "model"]]
     if kind == "fit":
         commands.append([predict, *predict_options, "data", "model", "output"])
-    found = []
+    found: list[int | bytes | None] = []
     for command in commands:
         done = subprocess.run(command, cwd=folder, env=ENV, capture_output=True)
         found += [done.returncode, done.stdout]
@@ -71,7 +72,7 @@ def results(folder, train, predict, run):
     return found
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=20261222)
     parser.add_argument("--count", type=int, default=400)
@@ -79,22 +80,21 @@ def main():
     rng = random.Random(args.seed)
     runs = [make_run(rng) for _ in range(args.count)]
     subprocess.run(["cargo", "build", "--release", "--locked", "--bins"], cwd=ROOT, check=True)
-    rust = [ROOT / f"target/release/liblinear-{name}" for name in ("train", "predict")]
+    release = ROOT / "target/release"
+    rust = (release / "liblinear-train", release / "liblinear-predict")
     with tempfile.TemporaryDirectory() as name:
         temporary = Path(name)
-        c = [temporary / "train", temporary / "predict"]
+        c = (temporary / "train", temporary / "predict")
         for program in c:
             source = VENDOR / f"{program.name}.c"
             build(program, ["-x", "c++", source, *CORE], ["-O2", "-w"])
 
-        def compare(numbered):
+        def compare(numbered: tuple[int, Run]) -> bool:
             number, run = numbered
-            pair = [
-                results(temporary / f"{number}-{side}", *programs, run)
-                for side, programs in (("c", c), ("rust", rust))
-            ]
+            left = results(temporary / f"{number}-c", *c, run)
+            right = results(temporary / f"{number}-rust", *rust, run)
             # A run that C refuses would prove little.
-            return pair[0] == pair[1] and pair[0][0] == 0
+            return left == right and left[0] == 0
 
         with ThreadPoolExecutor() as pool:
             equal = list(pool.map(compare, enumerate(runs)))

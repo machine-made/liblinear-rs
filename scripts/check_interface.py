@@ -19,14 +19,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SAVED = ROOT / "reference/interface"
 VENDOR = ROOT / "vendor/liblinear"
-CORE = [VENDOR / "linear.cpp", VENDOR / "newton.cpp"] + [
-    VENDOR / f"blas/{name}.c" for name in ("daxpy", "ddot", "dnrm2", "dscal")
+CORE: list[str | Path] = [
+    VENDOR / "linear.cpp",
+    VENDOR / "newton.cpp",
+    *(VENDOR / f"blas/{name}.c" for name in ("daxpy", "ddot", "dnrm2", "dscal")),
 ]
 ENV = dict(os.environ, LC_ALL="C")
 SANITIZE = ["-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 
 # Options for `train`, then for `predict`. The data file name follows them.
-COMMANDS = [
+COMMANDS: list[tuple[str, list[str], list[str] | None]] = [
     ("heart_scale", [], []),
     ("heart_scale", ["-s", "0"], ["-b", "1"]),
     ("heart_scale", ["-s", "7", "-c", "4", "-B", "1", "-e", "0.01"], ["-b", "1"]),
@@ -48,8 +50,10 @@ COMMANDS = [
 ]
 
 
-def write_case(path, solvers, rows, features, **options):
-    header = {
+def write_case(
+    path: Path, solvers: list[int], rows: list[str], features: int, **options: float | str
+) -> None:
+    header: dict[str, float | str] = {
         "C": 1,
         "eps": 0.01,
         "bias": -1,
@@ -64,16 +68,16 @@ def write_case(path, solvers, rows, features, **options):
     path.write_text("\n".join(lines) + "\n")
 
 
-def make_row(rng, label, features, scale=lambda j, v: v):
+def make_row(rng: random.Random, label: int, features: int) -> str:
     pairs = [
-        f"{j}:{scale(j, rng.gauss(0.4 * label * (j % 3 - 1), 1)):.6g}"
+        f"{j}:{rng.gauss(0.4 * label * (j % 3 - 1), 1):.6g}"
         for j in range(1, features + 1)
         if rng.random() < 0.8
     ]
     return " ".join([f"{label}"] + pairs)
 
 
-def write_corpus(folder):
+def write_corpus(folder: Path) -> None:
     rng = random.Random(0xC0FFEE)
     classifiers = list(range(8))
     pick = [3, -2, 7, 0]
@@ -95,7 +99,7 @@ def write_corpus(folder):
     write_case(folder / "scaled.txt", [0, 1, 2, 3, 5, 6, 7], scaled, 4, C=1e-12, eps=0.1)
     write_case(folder / "free_bias.txt", [0, 2, 5, 6], pairs, 5, bias=1, regularize_bias=0)
     write_case(folder / "one_class_label.txt", classifiers, ["5 1:1 2:2", "5 1:2", "5 2:1"], 2)
-    targets = []
+    targets: list[str] = []
     for i in range(50):
         x = [rng.gauss(0, 1) for _ in range(5)]
         y = 1.5 * x[0] - 0.7 * x[2] + 0.25 * x[4] + rng.gauss(0, 0.3) + 0.5
@@ -107,7 +111,7 @@ def write_corpus(folder):
     write_case(folder / "outliers.txt", [21], targets, 5, nu=0.2)
 
 
-def build(output, sources, flags):
+def build(output: Path, sources: list[str | Path], flags: list[str]) -> None:
     subprocess.run(
         ["g++", "-std=c++11", *flags, f"-I{VENDOR}", *map(str, sources), "-o", str(output)],
         check=True,
@@ -115,15 +119,17 @@ def build(output, sources, flags):
     )
 
 
-def data_file(name, corpus):
+def data_file(name: str, corpus: Path) -> str:
     if name == "heart_scale":
         return (VENDOR / name).read_text()
     return (corpus / name).read_text().split("\ndata\n", 1)[1]
 
 
-def run_commands(train, predict, corpus, folder):
+def run_commands(
+    train: Path, predict: Path, corpus: Path, folder: Path
+) -> list[dict[str, object]]:
     """Run each command line and return its files and output."""
-    results = []
+    results: list[dict[str, object]] = []
     for name, options, predict_options in COMMANDS:
         (folder / name).write_text(data_file(name, corpus))
         # Only the parameter search prints its steps; other output is progress.
@@ -134,7 +140,7 @@ def run_commands(train, predict, corpus, folder):
             [train, *options, *quiet, name, "model"],
             cwd=folder, env=ENV, check=True, capture_output=True, text=True,
         )
-        entry = {
+        entry: dict[str, object] = {
             "data": name,
             "train": options + quiet,
             "train_output": fit.stdout,
@@ -152,7 +158,7 @@ def run_commands(train, predict, corpus, folder):
     return results
 
 
-def make(target, work, flags):
+def make(target: Path, work: Path, flags: list[str]) -> None:
     """Write the corpus and all C results for one set of compiler flags."""
     corpus = target / "corpus"
     corpus.mkdir(parents=True)
@@ -172,7 +178,7 @@ def make(target, work, flags):
     (target / "commands.json").write_text(json.dumps(commands, indent=1) + "\n")
 
 
-def contents(folder):
+def contents(folder: Path) -> dict[str, bytes]:
     return {
         path.relative_to(folder).as_posix(): path.read_bytes()
         for path in sorted(folder.rglob("*"))
@@ -180,13 +186,13 @@ def contents(folder):
     }
 
 
-def differences(left, right):
+def differences(left: dict[str, bytes], right: dict[str, bytes]) -> list[str]:
     return sorted(
         name for name in left.keys() | right.keys() if left.get(name) != right.get(name)
     )
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--record", action="store_true", help="write the saved files")
     args = parser.parse_args()

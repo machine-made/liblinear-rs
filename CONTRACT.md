@@ -172,6 +172,8 @@ threads for the search, and 1 and 4 threads for cross-validation.
 | `find_parameters`: another solver | No result | Error |
 | Commands: option value that is not a number | Read as 0 | Error |
 | Commands: solver progress during `train` | Printed without `-q` | Not printed |
+| `predict_probability`: three or more classes, all probabilities too small for a number | NaN in the row | The limit of the ratios, which adds up to 1 |
+| `save_model` to an existing file | Written in place | A new file takes the name, so a failed write keeps the old model. Links, devices and pipes are written in place |
 | `predict` without data rows | Prints `-nan%` | Error |
 
 ## Bounds errors

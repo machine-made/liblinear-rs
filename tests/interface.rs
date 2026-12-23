@@ -424,6 +424,21 @@ fn commands_follow_quiet_and_zero_options() {
         assert!(output.status.success(), "{arguments:?}: {errors}");
         String::from_utf8(output.stdout).unwrap()
     };
+    // After the first file name, each word is a file name.
+    assert_eq!(output(TRAIN, &["-q", "data", "--help"]), "");
+    assert_eq!(
+        output(PREDICT, &["data", "--help", "--version"]),
+        "Accuracy = 100% (4/4)\n"
+    );
+    assert!(folder.join("--version").exists());
+
+    #[cfg(unix)]
+    {
+        let text = output(TRAIN, &["-s", "0", "-q", "data", "/dev/stdout"]);
+        output(TRAIN, &["-s", "0", "-q", "data", "model"]);
+        assert_eq!(text, fs::read_to_string(folder.join("model")).unwrap());
+    }
+
     // C takes a start value of zero for p as "not given".
     let search = output(TRAIN, &["-C", "-s", "11", "-v", "2", "data"]);
     assert!(search.contains("Best p = "), "{search}");
@@ -606,6 +621,17 @@ fn a_search_that_ends_at_the_largest_c_has_no_warning() {
 }
 
 #[test]
+fn very_small_probabilities_keep_their_ratios() {
+    let text = "solver_type L2R_LR\nnr_class 3\nlabel 1 2 3\nnr_feature 1\nbias -1\nw\n-1000 -1001 -2000 \n";
+    let model = Model::from_text(text).unwrap();
+    // C writes "nan" here, because 1 / (1 + exp(1000)) is 0 for each class.
+    let far = model.predict_probability(&parse_libsvm("1 1:1\n", -1.0).unwrap());
+    let second = (-1.0_f64).exp();
+    let sum = 1.0 + second;
+    assert_eq!(far.unwrap(), [[1.0 / sum, second / sum, 0.0]]);
+}
+
+#[test]
 fn a_parameter_search_ignores_initial_weights() {
     let data = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", -1.0).unwrap();
     let plain = Parameter::new(SolverType::L2rLr);
@@ -690,6 +716,7 @@ proptest! {
         for row in model.predict_probability(&problem).unwrap() {
             prop_assert_eq!(row.len(), model.nr_class);
             prop_assert!(row.iter().all(|p| (0.0..=1.0).contains(p)));
+            // At most 5 values with a rounding error of about 1e-16 each.
             prop_assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-14);
         }
     }
