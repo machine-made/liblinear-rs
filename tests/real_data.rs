@@ -6,8 +6,9 @@
 
 #![expect(
     clippy::indexing_slicing,
+    clippy::print_stdout,
     clippy::unwrap_used,
-    reason = "The test counts pairs and values and reads files named by the manifest"
+    reason = "The test counts pairs and values, reads files named by the manifest and prints a table"
 )]
 
 use liblinear::{SolverType, read_problem, train};

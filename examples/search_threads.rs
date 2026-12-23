@@ -3,6 +3,11 @@
 //!
 //! Usage: `cargo run --release --example search_threads -- DATA SOLVER FOLDS`
 
+#![expect(
+    clippy::print_stdout,
+    reason = "The measured times go to standard output"
+)]
+
 use std::{env, error::Error, num::NonZeroUsize, thread::available_parallelism, time::Instant};
 
 use liblinear::{

@@ -13,8 +13,12 @@ same commands on your machine before you open the pull request:
 mise run check
 ```
 
-This runs the steps of the `rust` and `semver` jobs of the workflow. It
-also checks the frozen reference with `python3 scripts/check_reference.py`.
+The `check` job of the workflow runs this command too, so both have the same
+steps. The saved C results were made with `g++` 13.3 and glibc 2.39, as on Ubuntu
+24.04. Other machines can give other bits. Two causes are known: a `g++` that uses
+FMA instructions by default, and a processor for which glibc picks another `exp` or
+`log`. In that case, run the gate on Ubuntu 24.04 and a processor with FMA. Do not
+change the saved results.
 The task stops at the first failure. The `msrv` job stays on CI only.
 
 ## Port code

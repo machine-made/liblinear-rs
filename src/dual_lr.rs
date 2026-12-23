@@ -11,8 +11,11 @@ use crate::{
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, sparse_axpy, sparse_dot},
 };
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keep the source loop in one place.
-#[allow(clippy::assign_op_pattern)] // Keep the C operand order.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the source loop in one place"
+)]
+#[expect(clippy::assign_op_pattern, reason = "Keep the C operand order")]
 pub(crate) fn solve(
     rows: &[&[Feature]],
     y: &[f64],

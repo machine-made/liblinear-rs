@@ -33,8 +33,15 @@ fn bias_abs(weights: &[f64]) -> Result<f64, Error> {
         .ok_or_else(|| Error::index(0, weights.len()))
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keep the source loops together.
-#[allow(clippy::manual_midpoint)] // Keep the C addition and multiplication order.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Keep the source loops together"
+)]
+#[expect(
+    clippy::manual_midpoint,
+    reason = "Keep the C addition and multiplication order"
+)]
 pub(crate) fn solve(
     rows: &[&[Feature]],
     y: &[f64],

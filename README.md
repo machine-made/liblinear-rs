@@ -1,7 +1,7 @@
 ![liblinear-rs banner](https://raw.githubusercontent.com/machine-made/liblinear-rs/main/assets/readme-banner-v3.jpg)
 
 [![CI](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml)
-[![MSRV](https://img.shields.io/badge/MSRV-1.99.1-blue.svg)](Cargo.toml)
+[![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](Cargo.toml)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
 `liblinear-rs` is a pure Rust port of [LIBLINEAR](https://www.csie.ntu.edu.tw/~cjlin/liblinear/)
@@ -23,6 +23,10 @@ It covers the whole C interface: the 12 solvers, the LIBSVM data format, model
 files, probabilities, cross-validation, parameter search and the two commands.
 [CONTRACT.md](CONTRACT.md) lists each C function with its Rust call, and the
 few places where the crate is stricter than C on purpose.
+
+**Live demo:** [Every word is a push](https://every-word-is-a-push.vercel.app)
+trains this crate in your browser on up to 54,000 research papers and sorts
+your text into 18 fields of science.
 
 ## What it solves
 
@@ -235,6 +239,10 @@ source record. Fuzzing, proofs, Miri and mutation runs are started by hand
 Send changes as pull requests; [CONTRIBUTING.md](CONTRIBUTING.md) lists the
 gates. Report a vulnerability privately, as described in
 [SECURITY.md](SECURITY.md).
+
+## Other Rust ports
+
+[`minuit2-rs`](https://github.com/machine-made/minuit2-rs) (function minimization), [`libsvm-rs`](https://github.com/machine-made/libsvm-rs) (support vector machines), [`osqp-rs`](https://github.com/machine-made/osqp-rs) (convex quadratic programs).
 
 ## Licence
 
