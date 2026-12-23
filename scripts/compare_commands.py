@@ -79,6 +79,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=20261222)
     parser.add_argument("--count", type=int, default=400)
     args = parser.parse_args()
+    if args.count < 1:
+        parser.error("set --count to 1 or more")
     rng = random.Random(args.seed)
     runs = [make_run(rng) for _ in range(args.count)]
     subprocess.run(["cargo", "build", "--release", "--locked", "--bins"], cwd=ROOT, check=True)

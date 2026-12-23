@@ -6,8 +6,10 @@
 
 use std::{
     fmt::Write as _,
-    fs,
+    fs::{self, File},
+    io::{self, BufWriter, Write as _},
     path::Path,
+    slice::Chunks,
     str::{FromStr, SplitAsciiWhitespace},
 };
 
@@ -22,6 +24,7 @@ impl Model {
     /// An existing file is written in place, as in C. It keeps its owner, its
     /// permissions and its links. If a write fails, the file is incomplete. To
     /// keep the old model in that case, save to a new name and rename the file.
+    /// The new file then has its own owner and permissions, so set them first.
     ///
     /// # Errors
     ///
@@ -38,15 +41,19 @@ impl Model {
     /// # Ok::<(), liblinear::Error>(())
     /// ```
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        // The text is complete before the file opens, so a bad model leaves the file.
-        let text = self.to_text()?;
-        fs::write(path, text).map_err(|source| Error::File {
+        // All checks come before the file opens, so a bad model leaves the file.
+        self.check_shape()?;
+        let rows = self.weight_rows()?;
+        write_file(path.as_ref(), &self.header(), rows).map_err(|source| Error::File {
             action: "write the model file",
             source,
         })
     }
 
     /// Return the text that [`Model::save`] writes.
+    ///
+    /// The text can need more memory than the weights. [`Model::save`] does not
+    /// hold the full text in memory.
     ///
     /// # Errors
     ///
@@ -190,7 +197,7 @@ impl Model {
         text
     }
 
-    fn weight_rows(&self) -> Result<std::slice::Chunks<'_, f64>, Error> {
+    fn weight_rows(&self) -> Result<Chunks<'_, f64>, Error> {
         let columns = self.columns();
         if columns == 0 {
             return Err(size_error());
@@ -236,6 +243,21 @@ impl Model {
             Some(_) => Ok(()),
         }
     }
+}
+
+// The text of a large model needs more memory than its weights. Do not collect it here.
+fn write_file(path: &Path, header: &str, rows: Chunks<'_, f64>) -> io::Result<()> {
+    let mut file = BufWriter::new(File::create(path)?);
+    file.write_all(header.as_bytes())?;
+    for row in rows {
+        for &weight in row {
+            file.write_all(general(weight, 17).as_bytes())?;
+            file.write_all(b" ")?;
+        }
+        file.write_all(b"\n")?;
+    }
+    // A drop hides the error of the last write.
+    file.flush()
 }
 
 fn push_row(text: &mut String, row: &[f64]) {

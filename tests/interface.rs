@@ -92,10 +92,13 @@ fn runs() -> Vec<Run> {
 
 #[test]
 fn model_files_have_the_bytes_of_c() {
+    let path = folder("model-bytes").join("model");
     for run in runs() {
         let model = train(&run.problem, &run.parameter).unwrap();
         let expected = run.expected["model"].as_str().unwrap();
         assert_eq!(model.to_text().unwrap(), expected, "{}", run.name);
+        model.save(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected, "{}", run.name);
         let loaded = Model::from_text(expected).unwrap();
         assert_eq!(
             bits(loaded.weights.iter().copied()),
@@ -658,6 +661,12 @@ fn a_model_that_cannot_be_written_is_an_error() {
     let mut model = train(&data, &Parameter::new(SolverType::L2rLr)).unwrap();
     for path in [folder.clone(), folder.join("none").join("model")] {
         let error = model.save(path).unwrap_err().to_string();
+        assert!(error.starts_with("Cannot write the model file."), "{error}");
+    }
+    // The small model stays in the buffer, so only the last write can fail.
+    #[cfg(target_os = "linux")]
+    {
+        let error = model.save("/dev/full").unwrap_err().to_string();
         assert!(error.starts_with("Cannot write the model file."), "{error}");
     }
     // A model without its weights does not touch the old file.
