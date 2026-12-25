@@ -4,7 +4,7 @@
 use crate::Error;
 
 /// Additive feedback with degree 31 and separation 3.
-pub struct GlibcRand {
+pub(crate) struct GlibcRand {
     state: [u32; 31],
     front: usize,
     rear: usize,
@@ -18,7 +18,7 @@ impl GlibcRand {
     /// # Errors
     ///
     /// Returns an error when a seed step falls outside the 31-bit range.
-    pub fn new(seed: u32) -> Result<Self, Error> {
+    pub(crate) fn new(seed: u32) -> Result<Self, Error> {
         let seed = if seed == 0 { 1 } else { seed };
         let mut state = [0; 31];
         state[0] = seed;
@@ -56,7 +56,7 @@ impl GlibcRand {
     }
 
     /// Return the next value, as glibc `rand` does.
-    pub fn next_u31(&mut self) -> u32 {
+    pub(crate) fn next_u31(&mut self) -> u32 {
         #[expect(
             clippy::indexing_slicing,
             reason = "GlibcRand keeps front and rear below 31"

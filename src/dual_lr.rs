@@ -11,8 +11,11 @@ use crate::{
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, sparse_axpy, sparse_dot},
 };
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keep the source loop in one place.
-#[allow(clippy::assign_op_pattern)] // Keep the C operand order.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the source loop in one place"
+)]
+#[expect(clippy::assign_op_pattern, reason = "Keep the C operand order")]
 pub(crate) fn solve(
     rows: &[&[Feature]],
     y: &[f64],
@@ -20,11 +23,16 @@ pub(crate) fn solve(
     w: &mut [f64],
     cp: f64,
     cn: f64,
+    row_costs: Option<&[f64]>,
     random: &mut dyn FnMut() -> u32,
     logarithm: fn(f64) -> f64,
 ) -> Result<usize, Error> {
     let l = rows.len();
     same_len(y.len(), l)?;
+    let row_cost = |i: usize, yi: f64| match row_costs {
+        Some(costs) => at(costs, i).copied(),
+        None => Ok(if yi > 0.0 { cp } else { cn }),
+    };
     let mut xtx = vec![0.0; l];
     let mut index: Vec<_> = (0..l).collect();
     let alpha_len = l.checked_mul(2).ok_or_else(Error::overflow)?;
@@ -36,7 +44,7 @@ pub(crate) fn solve(
         parameter.eps
     };
     for (i, &yi) in y.iter().enumerate() {
-        let bound = if yi > 0.0 { cp } else { cn };
+        let bound = row_cost(i, yi)?;
         let initial = 0.001 * bound;
         let first = if initial < 1.0e-8 { initial } else { 1.0e-8 };
         let even = i.checked_mul(2).ok_or_else(Error::overflow)?;
@@ -62,7 +70,7 @@ pub(crate) fn solve(
         for &i in &index {
             let yi = *at(y, i)?;
             let row = *at(rows, i)?;
-            let bound = if yi > 0.0 { cp } else { cn };
+            let bound = row_cost(i, yi)?;
             let a = *at(&xtx, i)?;
             let b = yi * sparse_dot(w, row);
             let even = i.checked_mul(2).ok_or_else(Error::overflow)?;

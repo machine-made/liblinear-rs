@@ -4,7 +4,7 @@
 /// Write one number as C `printf("%.{precision}g")` does.
 ///
 /// A precision of zero acts as one, as in C.
-pub fn general(value: f64, precision: usize) -> String {
+pub(crate) fn general(value: f64, precision: usize) -> String {
     let sign = if value.is_sign_negative() { "-" } else { "" };
     if value.is_nan() {
         return format!("{sign}nan");

@@ -4,6 +4,7 @@ run = [
   "python3 -I scripts/test_real_data_scripts.py",
   "python3 scripts/check_reference.py",
   "python3 scripts/check_interface.py",
+  "python3 scripts/check_row_weights.py",
   "python3 scripts/test_check_rules.py",
   "python3 scripts/check_rules.py .",
   "cargo fmt --all -- --check",
@@ -13,5 +14,5 @@ run = [
   "cargo nextest run --locked --no-default-features",
   "cargo deny check",
   "RUSTDOCFLAGS='-D warnings -D rustdoc::broken_intra_doc_links' cargo doc --locked --no-deps --all-features",
-  "cargo semver-checks --baseline-rev origin/main --release-type minor",
+  "cargo semver-checks --baseline-rev \"${SEMVER_BASELINE:-origin/main}\" --release-type minor",
 ]

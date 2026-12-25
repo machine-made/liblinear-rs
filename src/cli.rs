@@ -17,8 +17,10 @@ use std::{
 };
 
 use crate::{
-    Error, Model, Parameter, ParameterSearch, Problem, SolverType, cross_validation_with_threads,
-    find_parameters_with_threads, format::general, read_libsvm, select::matches, train,
+    Error, Model, Parameter, ParameterSearch, Problem, SolverType,
+    cross_validation_with_row_weights, cross_validation_with_threads, find_parameters_with_threads,
+    format::general, libsvm::read_row_weights, read_libsvm, select::matches, train,
+    train_with_row_weights,
 };
 
 const TRAIN_HELP: &str = "\
@@ -52,6 +54,8 @@ Options:
   -B bias      add a feature with this value if it is not negative (default -1)
   -R           do not regularize the bias; needs -B 1 and solver 0, 2, 5, 6 or 11
   -wi weight   multiply C by weight for class i
+  -W file      multiply C for each data row by the number on the same line of
+               file; not for solver 21 or -C
   -v n         print the result of n-fold cross-validation; write no model
   -C           search the best C for solver 0 or 2, or C and p for solver 11;
                write no model
@@ -187,6 +191,15 @@ impl<'a> Options<'a> {
             .ok_or_else(|| Stop::Usage("An option is not valid text.".to_owned()))
     }
 
+    fn path(&mut self, option: &str) -> Result<PathBuf, Stop> {
+        let (first, rest) = self
+            .rest
+            .split_first()
+            .ok_or_else(|| Stop::Usage(format!("Name a file after {option}.")))?;
+        self.rest = rest;
+        Ok(first.into())
+    }
+
     fn value<T: FromStr>(&mut self, option: &str) -> Result<T, Stop> {
         let missing = || Stop::Usage(format!("Set a number after {option}."));
         let (first, rest) = self.rest.split_first().ok_or_else(missing)?;
@@ -209,6 +222,7 @@ struct TrainOptions {
     c: Option<f64>,
     p: Option<f64>,
     bias: f64,
+    row_weights: Option<PathBuf>,
     folds: Option<usize>,
     search: bool,
     quiet: bool,
@@ -227,6 +241,7 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
         c: None,
         p: None,
         bias: -1.0,
+        row_weights: None,
         folds: None,
         search: false,
         quiet: false,
@@ -245,6 +260,7 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
             "-n" => result.parameter.nu = options.value(option)?,
             "-e" => result.eps = Some(options.value(option)?),
             "-B" => result.bias = options.value(option)?,
+            "-W" => result.row_weights = Some(options.path(option)?),
             "-v" => result.folds = Some(options.value(option)?),
             "-C" => result.search = true,
             "-R" => result.parameter.regularize_bias = false,
@@ -281,6 +297,11 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
     if result.folds.is_some_and(|folds| folds < 2) {
         return Err(Stop::Usage("Set -v to 2 or more.".to_owned()));
     }
+    if result.search && result.row_weights.is_some() {
+        return Err(Stop::Usage(
+            "The search -C does not take row weights. Remove -W or -C.".to_owned(),
+        ));
+    }
     Ok(result)
 }
 
@@ -307,6 +328,11 @@ fn train_command(
         ..options.parameter
     };
     let problem = read_libsvm(&options.data, options.bias)?;
+    let row_weights = options
+        .row_weights
+        .as_deref()
+        .map(read_row_weights)
+        .transpose()?;
     warn_about_weights(&problem, &options.parameter, err)?;
     let folds = options.folds.unwrap_or(5);
     if (options.search || options.folds.is_some()) && folds > problem.rows.len() {
@@ -319,11 +345,19 @@ fn train_command(
         return search(&problem, &options, folds, out);
     }
     if options.folds.is_some() {
-        let targets =
-            cross_validation_with_threads(&problem, &options.parameter, folds, options.threads)?;
+        let (parameter, threads) = (&options.parameter, options.threads);
+        let targets = match &row_weights {
+            Some(all) => {
+                cross_validation_with_row_weights(&problem, parameter, all, folds, threads)?
+            }
+            None => cross_validation_with_threads(&problem, parameter, folds, threads)?,
+        };
         return report_folds(&problem, &options, &targets, out);
     }
-    let model = train(&problem, &options.parameter)?;
+    let model = match &row_weights {
+        Some(all) => train_with_row_weights(&problem, &options.parameter, all)?,
+        None => train(&problem, &options.parameter)?,
+    };
     model.save(&options.model)?;
     if options.json {
         writeln!(

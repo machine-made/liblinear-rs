@@ -24,7 +24,7 @@ env:
   RAYON_NUM_THREADS: 2
   CARGO_BUILD_JOBS: 2
   PYTHONDONTWRITEBYTECODE: 1
-  # This crate requires Rust 1.99.1. The nightly must be at least that compiler.
+  # This crate requires Rust 1.88. The nightly must be at least that compiler.
   FUZZ_TOOLCHAIN: nightly-2026-11-09
   MIRI_TOOLCHAIN: nightly-2026-11-09
 

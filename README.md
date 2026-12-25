@@ -1,7 +1,7 @@
 ![liblinear-rs banner](https://raw.githubusercontent.com/machine-made/liblinear-rs/main/assets/readme-banner-v3.jpg)
 
 [![CI](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml)
-[![MSRV](https://img.shields.io/badge/MSRV-1.99.1-blue.svg)](Cargo.toml)
+[![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](Cargo.toml)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
 `liblinear-rs` is a pure Rust port of [LIBLINEAR](https://www.csie.ntu.edu.tw/~cjlin/liblinear/)
@@ -23,6 +23,10 @@ It covers the whole C interface: the 12 solvers, the LIBSVM data format, model
 files, probabilities, cross-validation, parameter search and the two commands.
 [CONTRACT.md](CONTRACT.md) lists each C function with its Rust call, and the
 few places where the crate is stricter than C on purpose.
+
+**Live demo:** [Every word is a push](https://every-word-is-a-push.vercel.app)
+trains this crate in your browser on up to 54,000 research papers and sorts
+your text into 18 fields of science.
 
 ## What it solves
 
@@ -90,6 +94,41 @@ assert_eq!(predicted, data.labels);
 returns the same bits as the C search. Solvers 0 and 2 share the folds, and
 solver 11 shares its values of p, at most 20.
 
+Give each training row its own weight. This is not in the C library:
+
+```rust
+use liblinear::{Parameter, SolverType, parse_libsvm, train_with_row_weights};
+
+let data = parse_libsvm("+1 1:1\n-1 1:1\n", -1.0)?;
+let parameter = Parameter::new(SolverType::L2rLr);
+let model = train_with_row_weights(&data, &parameter, &[1.0, 3.0])?;
+assert_eq!(model.predictions, [-1.0, -1.0]);
+# Ok::<(), liblinear::Error>(())
+```
+
+A weight multiplies C for its row. With all weights at 1, the result has the
+same bits as `train`. `cross_validation_with_row_weights` and the option
+`-W file` of `liblinear-train` take the same weights.
+
+Get probabilities from a support vector solver. This is not in the C library,
+which gives them only for logistic regression:
+
+```rust
+use liblinear::{Parameter, SolverType, calibrate, parse_libsvm, train};
+
+let data = parse_libsvm("+1 1:3\n-1 1:-2\n+1 1:-1\n-1 1:1\n+1 1:2\n-1 1:-3\n", 1.0)?;
+let parameter = Parameter::new(SolverType::L2rL2lossSvcDual);
+let model = train(&data, &parameter)?;
+let calibration = calibrate(&data, &parameter, 3, std::num::NonZeroUsize::MIN)?;
+let probabilities = calibration.predict_probability(&model, &data)?;
+assert_eq!(probabilities.len(), 6);
+# Ok::<(), liblinear::Error>(())
+```
+
+`calibrate` trains one more model for each fold. Solvers 1, 2 and 5 give good
+values. With three classes or more, solver 3 gives poor ones: see
+[CONTRACT.md](CONTRACT.md).
+
 ### Commands
 
 `liblinear-train` and `liblinear-predict` take the options of the C commands
@@ -115,8 +154,8 @@ Things to know:
   `Model::decision_values` score another `Problem`.
 - `Error` names the failed check and the correction.
 - Results are the same on every run and every thread count on one CPU type.
-  Only `cross_validation_with_threads` and `find_parameters_with_threads`
-  start threads.
+  Only `cross_validation_with_threads`, `cross_validation_with_row_weights`,
+  `find_parameters_with_threads` and `calibrate` start threads.
 
 [CONTRACT.md](CONTRACT.md) lists the units, shapes, error rules and the
 source map for every solver.
@@ -200,6 +239,10 @@ source record. Fuzzing, proofs, Miri and mutation runs are started by hand
 Send changes as pull requests; [CONTRIBUTING.md](CONTRIBUTING.md) lists the
 gates. Report a vulnerability privately, as described in
 [SECURITY.md](SECURITY.md).
+
+## Other Rust ports
+
+[`minuit2-rs`](https://github.com/machine-made/minuit2-rs) (function minimization), [`libsvm-rs`](https://github.com/machine-made/libsvm-rs) (support vector machines), [`osqp-rs`](https://github.com/machine-made/osqp-rs) (convex quadratic programs).
 
 ## Licence
 

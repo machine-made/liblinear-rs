@@ -157,6 +157,55 @@ sum over rows, in row order. The other solvers draw from one stream across the f
 so their cross-validation stays on one thread. Tests compare 1, 2, 3 and 32
 threads for the search, and 1 and 4 threads for cross-validation.
 
+### Row weights
+
+`train_with_row_weights` and `cross_validation_with_row_weights` are not in
+LIBLINEAR 2.50. They take one weight without unit for each row, in row order.
+
+| Rule | Meaning |
+| --- | --- |
+| Cost of a row | The weight times C times the class weight. In one-against-rest training the class weight applies as in `train`: only to the rows of the class itself |
+| Weight 0 | The row is left out before classes are grouped. A class with no other row is not in the model |
+| All weights 1 | The same bits as `train` and `cross_validation` |
+| Stop limits | As in C, from the count of rows with a weight above 0, not from the sum of the weights |
+| Scores and predictions | For all rows, also those with weight 0 |
+| Folds | The row order is the same as without weights. The weights do not change how a caller scores the result |
+| Errors | Another count than the rows; a negative or nonfinite weight; no weight above 0, also in one fold; a cost of 0 or infinity; solver 21 |
+
+Comments in `linear.cpp` name the change for this: "To support weights for
+instances, use GETI(i) (i)". `scripts/check_row_weights.py` makes that change
+in a temporary copy of the source and compares the results by bytes. The copy
+is our own work, so this is a weaker proof than the comparison with the
+unchanged source. Three tests do not need the copy: weights of 1, weights that
+act as class weights, and rows with weight 0 that are removed by hand.
+
+`find_parameters` takes no row weights.
+
+### Probabilities for all classifiers
+
+`calibrate` is not in LIBLINEAR 2.50. It works with solvers 0 to 7.
+
+| Step | Meaning |
+| --- | --- |
+| Folds | The rows of each class are shuffled and dealt to the folds in turn, so each training part has every class. A class needs two rows |
+| Scores | Each fold gets decision values from a model without its rows. Each fit starts the random stream at seed 1, as `train` does |
+| Curve | `1 / (1 + exp(slope * score + offset))`, one per score column. The fit is `sigmoid_train` of LIBSVM. 207 saved fits have the same bits as in C (`tests/fixtures/sigmoid_table.json`) |
+| Two classes | One curve gives the first label, and 1 minus it the second. Solver 4 has two curves |
+| More classes | The curves of the classes divided by their sum |
+| Start weights | Each fold trains its classes in the order of the whole data, so `init_sol` starts the same classes as in `train` |
+| Scores so large that the fit overflows | Error. LIBSVM returns slope 0 |
+| Class weights | They change the training and not the curve fit, so the values follow the class counts in the data |
+
+`cross_validation` passes `init_sol` to each fold unchanged, as C does. There a
+fold can have its classes in another order than the start weights. That changes
+the start of the fit only.
+
+No C result exists for the whole call. A test draws labels from known
+probabilities and requires a mean distance below 0.05 for two and three
+classes. The limits for three classes are 0.08 for solver 4 and 0.15 for
+solver 3. The one-against-rest scores of solver 3 can be almost equal for all
+rows of a class that lies between others, so they hold little to fit.
+
 ### Differences from C, on purpose
 
 | Input or output | C | Rust |
@@ -167,6 +216,7 @@ threads for the search, and 1 and 4 threads for cross-validation.
 | Model file: repeated or missing key, extra text, sizes that do not agree | Undefined or ignored | Error |
 | Model file: training options | Not set | C defaults of the solver |
 | `cross_validation` with fewer than 2 folds or rows | Undefined | Error |
+| Training that ends with a model weight that is infinite or NaN, as solver 7 with `-c 1e-322` | A model with these weights | Error, also in cross-validation and in the search |
 | `find_parameters`: features so large that the first C is 0 | Trains with C = 0 | Error |
 | `find_parameters`: solver 11, `start_p` given, all targets zero | Undefined cast | Starts at the last of the 20 steps |
 | `find_parameters`: another solver | No result | Error |

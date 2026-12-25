@@ -3,7 +3,7 @@
 name = "liblinear"
 version = "0.0.1"
 edition = "2024"
-rust-version = "1.99.1"
+rust-version = "1.88"
 publish = false
 license = "BSD-3-Clause"
 description = "A pure Rust port of LIBLINEAR: linear SVM, logistic regression, support vector regression and one-class SVM"
@@ -81,6 +81,14 @@ name = "interface"
 path = "tests/interface.rs"
 
 [[test]]
+name = "row_weights"
+path = "tests/row_weights.rs"
+
+[[test]]
+name = "calibration"
+path = "tests/calibration.rs"
+
+[[test]]
 name = "libm"
 path = "tests/libm.rs"
 
@@ -100,21 +108,47 @@ path = "tests/proptest.rs"
 [workspace]
 exclude = ["fuzz"]
 
+# Quick rebuilds only: `cargo build --profile quick`. Do not publish or time this build.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
 # Proof harnesses use cfg(kani). Declare it so the stable build accepts the attribute.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(kani_slow)'] }
 
 [lints.rustdoc]
 broken_intra_doc_links = "deny"
 
+# Read by Cargo 1.100 and later. An older Cargo prints one warning and ignores it.
+[lints.cargo]
+unused_dependencies = "deny"
+
 [lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+# No panics. Every failure is a typed error.
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 indexing_slicing = "deny"
 arithmetic_side_effects = "deny"
+# Numerical results stay equal to the original. See clippy.toml.
 float_cmp = "deny"
+disallowed_methods = "deny"
+# An exception is `#[expect(lint, reason = "...")]`. It fails when it is no longer needed.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+# A library does not print and does not end the process.
+print_stdout = "deny"
+print_stderr = "deny"
+exit = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

@@ -11,12 +11,13 @@ use crate::{
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at},
 };
 
-#[allow(clippy::too_many_lines)] // Keep the source loop in one place.
+#[expect(clippy::too_many_lines, reason = "Keep the source loop in one place")]
 pub(crate) fn solve(
     rows: &[&[Feature]],
     y: &[f64],
     parameter: &Parameter,
     w: &mut [f64],
+    row_costs: Option<&[f64]>,
     random: &mut dyn FnMut() -> u32,
     mutated: bool,
 ) -> Result<usize, Error> {
@@ -27,12 +28,14 @@ pub(crate) fn solve(
     } else {
         parameter.p
     };
-    let mut lambda = 0.5 / parameter.c;
-    let mut upper_bound = f64::INFINITY;
-    if parameter.solver_type == SolverType::L2rL1lossSvrDual {
-        lambda = 0.0;
-        upper_bound = parameter.c;
-    }
+    let limits = |cost: f64| {
+        if parameter.solver_type == SolverType::L2rL1lossSvrDual {
+            (0.0, cost)
+        } else {
+            (0.5 / cost, f64::INFINITY)
+        }
+    };
+    let shared = limits(parameter.c);
     let mut beta = vec![0.0; l];
     let mut qd = vec![0.0; l];
     let mut index: Vec<_> = (0..l).collect();
@@ -59,6 +62,10 @@ pub(crate) fn solve(
             let yi = *at(y, i)?;
             let row = *at(rows, i)?;
             let beta_i = *at(&beta, i)?;
+            let (lambda, upper_bound) = match row_costs {
+                Some(costs) => limits(*at(costs, i)?),
+                None => shared,
+            };
             let mut g = -yi + lambda * beta_i;
             let h = *at(&qd, i)? + lambda;
             g += sparse_dot(w, row);

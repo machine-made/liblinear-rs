@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Measure the public train and predict calls without case-file I/O.
 
+#![expect(
+    clippy::print_stdout,
+    reason = "The measured times go to standard output"
+)]
+
 use liblinear::{read_problem, train};
 use std::{env, hint::black_box, time::Instant};
 

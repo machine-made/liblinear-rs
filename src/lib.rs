@@ -80,6 +80,7 @@
 //! ```
 
 pub(crate) mod blas;
+pub mod calibration;
 #[doc(hidden)]
 pub mod cli;
 mod columns;
@@ -106,16 +107,17 @@ pub mod select;
 pub mod train;
 mod tron;
 
+pub use calibration::{Calibration, calibrate};
 pub use error::Error;
 pub use libsvm::{parse_libsvm, read_libsvm};
 pub use model::Model;
 pub use params::{Parameter, SolverType};
 pub use problem::{Feature, Problem, read_problem};
 pub use select::{
-    ParameterSearch, SearchPath, SearchStep, cross_validation, cross_validation_with_threads,
-    find_parameters, find_parameters_with_threads,
+    ParameterSearch, SearchPath, SearchStep, cross_validation, cross_validation_with_row_weights,
+    cross_validation_with_threads, find_parameters, find_parameters_with_threads,
 };
-pub use train::train;
+pub use train::{train, train_with_row_weights};
 
 #[cfg(test)]
 pub(crate) use train::{

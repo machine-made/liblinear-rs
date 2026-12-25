@@ -3,7 +3,7 @@
 name = "liblinear-fuzz"
 version = "0.0.1"
 edition = "2024"
-rust-version = "1.99.1"
+rust-version = "1.88"
 publish = false
 license = "BSD-3-Clause"
 description = "Fuzz targets for the file readers, training and prediction"

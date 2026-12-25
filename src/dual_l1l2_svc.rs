@@ -11,7 +11,11 @@ use crate::{
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at},
 };
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keep the source loop in one place.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Keep the source loop in one place"
+)]
 pub(crate) fn solve(
     rows: &[&[Feature]],
     y: &[f64],
@@ -19,27 +23,34 @@ pub(crate) fn solve(
     w: &mut [f64],
     cp: f64,
     cn: f64,
+    row_costs: Option<&[f64]>,
     random: &mut dyn FnMut() -> u32,
 ) -> Result<usize, Error> {
     let l = rows.len();
     same_len(y.len(), l)?;
-    let mut diag = [0.5 / cn, 0.0, 0.5 / cp];
-    let mut upper_bound = [f64::INFINITY, 0.0, f64::INFINITY];
-    if parameter.solver_type == SolverType::L2rL1lossSvcDual {
-        diag = [0.0, 0.0, 0.0];
-        upper_bound = [cn, 0.0, cp];
-    }
+    let limits = |cost: f64| {
+        if parameter.solver_type == SolverType::L2rL1lossSvcDual {
+            (0.0, cost)
+        } else {
+            (0.5 / cost, f64::INFINITY)
+        }
+    };
+    let (negative, positive) = (limits(cn), limits(cp));
+    // Return the diagonal term and the upper bound of one row.
+    let row_limits = |i: usize, yi: f64| match row_costs {
+        Some(costs) => at(costs, i).map(|&cost| limits(cost)),
+        None => Ok(if yi > 0.0 { positive } else { negative }),
+    };
     let mut alpha = vec![0.0; l];
     let mut qd = vec![0.0; l];
     let mut index: Vec<_> = (0..l).collect();
     w.fill(0.0);
     for (i, (row, &yi)) in rows.iter().zip(y).enumerate() {
-        let label = if yi > 0.0 { 2 } else { 0 };
         let mut norm = 0.0;
         for feature in *row {
             norm += feature.value * feature.value;
         }
-        let diag_yi = *at(&diag, label)?;
+        let (diag_yi, _) = row_limits(i, yi)?;
         let qd_i = at_mut(&mut qd, i)?;
         *qd_i = diag_yi;
         *qd_i += norm;
@@ -60,10 +71,8 @@ pub(crate) fn solve(
             let yi = *at(y, i)?;
             let row = *at(rows, i)?;
             let mut g = yi * sparse_dot(w, row) - 1.0;
-            let label = if yi > 0.0 { 2 } else { 0 };
-            let bound = *at(&upper_bound, label)?;
+            let (diag_yi, bound) = row_limits(i, yi)?;
             let alpha_i = *at(&alpha, i)?;
-            let diag_yi = *at(&diag, label)?;
             g += alpha_i * diag_yi;
             let mut pg = 0.0;
             #[expect(

@@ -19,7 +19,7 @@ use crate::{
     Error, Feature, Model, Parameter, Problem, SolverType,
     parallel::in_order,
     rand::GlibcRand,
-    train::{Data, fit, validate},
+    train::{Data, Kept, fit, validate, validate_row_weights},
 };
 
 const LARGEST_C_CLASSIFICATION: f64 = 1024.0;
@@ -87,9 +87,59 @@ pub fn cross_validation_with_threads(
     threads: NonZeroUsize,
 ) -> Result<Vec<f64>, Error> {
     validate(problem, parameter)?;
+    predict_folds(problem, parameter, None, folds, threads)
+}
+
+/// Do [`cross_validation_with_threads`] with one training weight for each row.
+///
+/// The weights have the meaning that [`train_with_row_weights`] gives them.
+/// They change only the training in each fold. All rows get a prediction,
+/// also a row with weight 0. If all weights are 1, the result has the same
+/// bits as without weights.
+///
+/// # Errors
+///
+/// Returns the same errors as [`cross_validation`] and
+/// [`train_with_row_weights`], also if the training rows of one fold all have
+/// weight 0.
+///
+/// [`train_with_row_weights`]: crate::train_with_row_weights
+///
+/// ```
+/// use liblinear::{Parameter, SolverType, cross_validation_with_row_weights, parse_libsvm};
+/// let data = parse_libsvm("+1 1:1\n-1 1:-1\n+1 1:2\n-1 1:-2\n", -1.0)?;
+/// let predicted = cross_validation_with_row_weights(
+///     &data,
+///     &Parameter::new(SolverType::L2rLr),
+///     &[1.0, 2.0, 0.5, 1.0],
+///     4,
+///     std::num::NonZeroUsize::MIN,
+/// )?;
+/// assert_eq!(predicted, data.labels);
+/// # Ok::<(), liblinear::Error>(())
+/// ```
+pub fn cross_validation_with_row_weights(
+    problem: &Problem,
+    parameter: &Parameter,
+    row_weights: &[f64],
+    folds: usize,
+    threads: NonZeroUsize,
+) -> Result<Vec<f64>, Error> {
+    validate(problem, parameter)?;
+    validate_row_weights(problem, parameter, row_weights)?;
+    predict_folds(problem, parameter, Some(row_weights), folds, threads)
+}
+
+fn predict_folds(
+    problem: &Problem,
+    parameter: &Parameter,
+    row_weights: Option<&[f64]>,
+    folds: usize,
+    threads: NonZeroUsize,
+) -> Result<Vec<f64>, Error> {
     let mut stream = GlibcRand::new(1)?;
     let order = random_order(problem.rows.len(), folds, &mut stream)?;
-    let folds = split(problem, &order, folds)?;
+    let folds = split(problem, row_weights, &order, folds)?;
     let mut targets = vec![0.0; problem.rows.len()];
     if draws_no_random_numbers(parameter.solver_type) {
         let predictions = in_order(threads, folds.len(), |i| {
@@ -277,7 +327,7 @@ pub fn find_parameters_with_threads(
     validate(problem, &trial)?;
     let mut stream = GlibcRand::new(1)?;
     let order = random_order(problem.rows.len(), folds, &mut stream)?;
-    let folds = split(problem, &order, folds)?;
+    let folds = split(problem, None, &order, folds)?;
     if !regression {
         let start = start_c.unwrap_or_else(|| smallest_c(problem, &trial));
         let path = search_c(
@@ -359,37 +409,58 @@ fn first_p_step(start_p: Option<f64>, largest_p: f64) -> u32 {
 /// One group of held-out rows. All other rows train the model.
 ///
 /// It holds places in the problem and not copies, so many folds need little memory.
-struct Fold<'a> {
-    problem: &'a Problem,
-    before: &'a [usize],
-    held_out: &'a [usize],
-    after: &'a [usize],
+pub(crate) struct Fold<'a> {
+    pub(crate) problem: &'a Problem,
+    pub(crate) row_weights: Option<&'a [f64]>,
+    pub(crate) before: &'a [usize],
+    pub(crate) held_out: &'a [usize],
+    pub(crate) after: &'a [usize],
 }
 
 impl Fold<'_> {
-    fn fit(&self, parameter: &Parameter, next: &mut dyn FnMut() -> u32) -> Result<Model, Error> {
+    pub(crate) fn fit(
+        &self,
+        parameter: &Parameter,
+        next: &mut dyn FnMut() -> u32,
+    ) -> Result<Model, Error> {
         let mut labels = Vec::with_capacity(self.problem.rows.len());
         let mut rows = Vec::with_capacity(self.problem.rows.len());
         for &index in self.before.iter().chain(self.after) {
             labels.push(*get(&self.problem.labels, index)?);
             rows.push(get(&self.problem.rows, index)?.as_slice());
         }
+        if let Some(all) = self.row_weights {
+            let weights = self.before.iter().chain(self.after);
+            let weights = weights
+                .map(|&index| get(all, index).copied())
+                .collect::<Result<Vec<_>, Error>>()?;
+            let kept = Kept::new(labels, rows, weights);
+            return fit(&kept.data(self.problem)?, parameter, next);
+        }
         let data = Data {
             nr_feature: self.problem.nr_feature,
             bias: self.problem.bias,
             labels: &labels,
             rows: &rows,
+            row_weights: None,
         };
         fit(&data, parameter, next)
     }
 
-    fn predict(&self, model: &Model) -> Result<Vec<f64>, Error> {
-        let rows: Vec<&[Feature]> = self
-            .held_out
+    fn held_out_rows(&self) -> Result<Vec<&[Feature]>, Error> {
+        self.held_out
             .iter()
             .map(|&index| Ok(get(&self.problem.rows, index)?.as_slice()))
-            .collect::<Result<_, Error>>()?;
-        model.predict_rows(rows.into_iter())
+            .collect()
+    }
+
+    fn predict(&self, model: &Model) -> Result<Vec<f64>, Error> {
+        model.predict_rows(self.held_out_rows()?.into_iter())
+    }
+
+    /// Return the decision values of the held-out rows.
+    pub(crate) fn scores(&self, model: &Model) -> Result<Vec<Vec<f64>>, Error> {
+        model.scores(self.held_out_rows()?.into_iter())
     }
 
     /// Put the prediction for each held-out row at the place of that row.
@@ -411,7 +482,11 @@ fn get<T>(items: &[T], index: usize) -> Result<&T, Error> {
 }
 
 /// Return the row places in the random order of C.
-fn random_order(count: usize, folds: usize, stream: &mut GlibcRand) -> Result<Vec<usize>, Error> {
+pub(crate) fn random_order(
+    count: usize,
+    folds: usize,
+    stream: &mut GlibcRand,
+) -> Result<Vec<usize>, Error> {
     if folds < 2 || count < 2 {
         return Err(Error::input(0, "Use at least two folds and two data rows."));
     }
@@ -428,6 +503,7 @@ fn random_order(count: usize, folds: usize, stream: &mut GlibcRand) -> Result<Ve
 
 fn split<'a>(
     problem: &'a Problem,
+    row_weights: Option<&'a [f64]>,
     order: &'a [usize],
     folds: usize,
 ) -> Result<Vec<Fold<'a>>, Error> {
@@ -446,6 +522,7 @@ fn split<'a>(
             let (before, held_out) = front.split_at_checked(begin).ok_or_else(outside)?;
             Ok(Fold {
                 problem,
+                row_weights,
                 before,
                 held_out,
                 after,
