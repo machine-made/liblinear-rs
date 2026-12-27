@@ -16,15 +16,16 @@ cmp target/sigmoid_table_O0.json target/sigmoid_table_O2.json &&
 `row_weights.json` comes from a changed copy of the C source. Make or check it
 with `scripts/check_row_weights.py`.
 
-Set `REPO` to the absolute path of this repository. These commands use g++
+Set `REPO` to the absolute path of this repository and `WORK` to an empty
+folder outside it, also for all sections below. These commands use g++
 13.3.0 and the unchanged C BLAS source. They need no network. Each build runs
 alone. The table holds f64 bits as 16-digit hex strings, so that JSON number
 rounding cannot change a value. NaN checks require the NaN class; IEEE
 arithmetic does not fix a NaN sign or payload. All other values use exact bits.
 
 ```sh
-RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear/blas" "$REPO/tests/fixtures/blas_table.c" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o /tmp/liblinear_blas_table
-/tmp/liblinear_blas_table > "$REPO/tests/fixtures/blas_table.json"
+RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear/blas" "$REPO/tests/fixtures/blas_table.c" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o "$WORK/liblinear_blas_table"
+"$WORK/liblinear_blas_table" > "$REPO/tests/fixtures/blas_table.json"
 sha256sum "$REPO/tests/fixtures/blas_table.json"
 ```
 
@@ -39,9 +40,9 @@ label -1 and has zero bias, so it checks the swap to put label +1 first.
 They are separate from the 15 frozen cases and do not change those files.
 
 ```sh
-RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear" "$REPO/reference/driver/ref_driver.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o /tmp/liblinear_solver2_reference
-/tmp/liblinear_solver2_reference "$REPO/tests/fixtures/multiclass.txt" "$REPO/tests/fixtures/multiclass.json"
-/tmp/liblinear_solver2_reference "$REPO/tests/fixtures/binary_labels.txt" "$REPO/tests/fixtures/binary_labels.json"
+RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear" "$REPO/reference/driver/ref_driver.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o "$WORK/liblinear_solver2_reference"
+"$WORK/liblinear_solver2_reference" "$REPO/tests/fixtures/multiclass.txt" "$REPO/tests/fixtures/multiclass.json"
+"$WORK/liblinear_solver2_reference" "$REPO/tests/fixtures/binary_labels.txt" "$REPO/tests/fixtures/binary_labels.json"
 ```
 
 ## C random table
@@ -51,8 +52,8 @@ RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/libli
 `rand_table.sha256`. Set `REPO` to the absolute repository path.
 
 ```sh
-RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 "$REPO/tests/fixtures/rand_table.c" -o /tmp/liblinear_rand_table
-/tmp/liblinear_rand_table > "$REPO/tests/fixtures/rand_table.json"
+RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 "$REPO/tests/fixtures/rand_table.c" -o "$WORK/liblinear_rand_table"
+"$WORK/liblinear_rand_table" > "$REPO/tests/fixtures/rand_table.json"
 sha256sum "$REPO/tests/fixtures/rand_table.json"
 ```
 
@@ -66,12 +67,12 @@ rebuild branch with C results. The driver also counts Newton fallbacks.
 The frozen `analytic_l2svc` case gives one fallback; the extra cases give zero.
 
 ```sh
-RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear" "$REPO/tests/fixtures/dual_reference.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o /tmp/liblinear_dual_reference
-/tmp/liblinear_dual_reference "$REPO/tests/fixtures/dual_multiclass.txt" "$REPO/tests/fixtures/dual_multiclass.json" 0
-/tmp/liblinear_dual_reference "$REPO/tests/fixtures/dual_multiclass.txt" "$REPO/tests/fixtures/dual_multiclass_recalc.json" 1
-/tmp/liblinear_dual_reference "$REPO/tests/fixtures/dual_binary_labels.txt" "$REPO/tests/fixtures/dual_binary_labels.json" 0
-/tmp/liblinear_dual_reference "$REPO/tests/fixtures/dual_binary_labels.txt" "$REPO/tests/fixtures/dual_binary_labels_recalc.json" 1
-/tmp/liblinear_dual_reference "$REPO/reference/corpus/analytic_l2svc.txt" /tmp/liblinear_dual_analytic.json 0
+RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear" "$REPO/tests/fixtures/dual_reference.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o "$WORK/liblinear_dual_reference"
+"$WORK/liblinear_dual_reference" "$REPO/tests/fixtures/dual_multiclass.txt" "$REPO/tests/fixtures/dual_multiclass.json" 0
+"$WORK/liblinear_dual_reference" "$REPO/tests/fixtures/dual_multiclass.txt" "$REPO/tests/fixtures/dual_multiclass_recalc.json" 1
+"$WORK/liblinear_dual_reference" "$REPO/tests/fixtures/dual_binary_labels.txt" "$REPO/tests/fixtures/dual_binary_labels.json" 0
+"$WORK/liblinear_dual_reference" "$REPO/tests/fixtures/dual_binary_labels.txt" "$REPO/tests/fixtures/dual_binary_labels_recalc.json" 1
+"$WORK/liblinear_dual_reference" "$REPO/reference/corpus/analytic_l2svc.txt" "$WORK/liblinear_dual_analytic.json" 0
 ```
 
 ## C libm table
@@ -86,9 +87,9 @@ when adding metadata, so signed zero is preserved. Set `REPO` to the
 absolute repository path.
 
 ```sh
-RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 "$REPO/tests/fixtures/libm_table.c" -o /tmp/liblinear_libm_table
-/tmp/liblinear_libm_table > /tmp/liblinear_libm_table_output.json
-sha256sum /tmp/liblinear_libm_table_output.json
+RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 "$REPO/tests/fixtures/libm_table.c" -o "$WORK/liblinear_libm_table"
+"$WORK/liblinear_libm_table" > "$WORK/liblinear_libm_table_output.json"
+sha256sum "$WORK/liblinear_libm_table_output.json"
 ```
 
 The Rust test compares each output by bits and prints the runner's C
@@ -105,12 +106,12 @@ case uses C of 1e6 and eps of 1e-16; the driver counts two switches to
 primal logistic Newton. These cases do not change the frozen corpus.
 
 ```sh
-RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear" "$REPO/tests/fixtures/lr_reference.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o /tmp/liblinear_lr_reference
-/tmp/liblinear_lr_reference "$REPO/tests/fixtures/lr_multiclass.txt" "$REPO/tests/fixtures/lr_multiclass.json" 0
-/tmp/liblinear_lr_reference "$REPO/tests/fixtures/lr_binary_labels.txt" "$REPO/tests/fixtures/lr_binary_labels.json" 0
-/tmp/liblinear_lr_reference "$REPO/tests/fixtures/lr_free_bias.txt" "$REPO/tests/fixtures/lr_free_bias.json" 0
-/tmp/liblinear_lr_reference "$REPO/tests/fixtures/lr_free_bias.txt" "$REPO/tests/fixtures/lr_free_bias_initial.json" 1
-/tmp/liblinear_lr_reference "$REPO/tests/fixtures/lr_fallback.txt" "$REPO/tests/fixtures/lr_fallback.json" 0
+RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear" "$REPO/tests/fixtures/lr_reference.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o "$WORK/liblinear_lr_reference"
+"$WORK/liblinear_lr_reference" "$REPO/tests/fixtures/lr_multiclass.txt" "$REPO/tests/fixtures/lr_multiclass.json" 0
+"$WORK/liblinear_lr_reference" "$REPO/tests/fixtures/lr_binary_labels.txt" "$REPO/tests/fixtures/lr_binary_labels.json" 0
+"$WORK/liblinear_lr_reference" "$REPO/tests/fixtures/lr_free_bias.txt" "$REPO/tests/fixtures/lr_free_bias.json" 0
+"$WORK/liblinear_lr_reference" "$REPO/tests/fixtures/lr_free_bias.txt" "$REPO/tests/fixtures/lr_free_bias_initial.json" 1
+"$WORK/liblinear_lr_reference" "$REPO/tests/fixtures/lr_fallback.txt" "$REPO/tests/fixtures/lr_fallback.json" 0
 ```
 
 ## Extra L1 problems
@@ -121,16 +122,16 @@ It takes a case path and an output path. Each `l1_*.txt` case selects solvers
 result tied to its case. `l1_extra.build.json` stores the build commands,
 compiler, C library, source hashes, result hash and each raw output hash.
 The O0 and O2 raw outputs match by bytes for each extra problem.
-Set `REPO` to the absolute repository path. Create `/tmp/liblinear-l1` first.
+Set `REPO` to the absolute repository path. Create `$WORK/liblinear-l1` first.
 
 ```sh
-RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O0 --coverage -I "$REPO/vendor/liblinear" "$REPO/tests/fixtures/l1_reference.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o /tmp/liblinear-l1/l1_reference_O0
-RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear" "$REPO/tests/fixtures/l1_reference.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o /tmp/liblinear-l1/l1_reference_O2
+RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O0 --coverage -I "$REPO/vendor/liblinear" "$REPO/tests/fixtures/l1_reference.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o "$WORK/liblinear-l1/l1_reference_O0"
+RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 g++ -std=c++11 -O2 -I "$REPO/vendor/liblinear" "$REPO/tests/fixtures/l1_reference.cpp" "$REPO/vendor/liblinear/linear.cpp" "$REPO/vendor/liblinear/newton.cpp" "$REPO/vendor/liblinear/blas/daxpy.c" "$REPO/vendor/liblinear/blas/ddot.c" "$REPO/vendor/liblinear/blas/dnrm2.c" "$REPO/vendor/liblinear/blas/dscal.c" -o "$WORK/liblinear-l1/l1_reference_O2"
 for name in tiny zero_columns one_class duplicate C_small C_large; do
-    LC_ALL=C /tmp/liblinear-l1/l1_reference_O0 "$REPO/tests/fixtures/l1_$name.txt" "/tmp/liblinear-l1/${name}_O0.json"
-    LC_ALL=C /tmp/liblinear-l1/l1_reference_O2 "$REPO/tests/fixtures/l1_$name.txt" "/tmp/liblinear-l1/${name}_O2.json"
-    cmp "/tmp/liblinear-l1/${name}_O0.json" "/tmp/liblinear-l1/${name}_O2.json"
-    sha256sum "/tmp/liblinear-l1/${name}_O2.json"
+    LC_ALL=C "$WORK/liblinear-l1/l1_reference_O0" "$REPO/tests/fixtures/l1_$name.txt" "$WORK/liblinear-l1/${name}_O0.json"
+    LC_ALL=C "$WORK/liblinear-l1/l1_reference_O2" "$REPO/tests/fixtures/l1_$name.txt" "$WORK/liblinear-l1/${name}_O2.json"
+    cmp "$WORK/liblinear-l1/${name}_O0.json" "$WORK/liblinear-l1/${name}_O2.json"
+    sha256sum "$WORK/liblinear-l1/${name}_O2.json"
 done
 ```
 
@@ -139,8 +140,8 @@ The aggregate stores a `problems` array. Each entry has `name`,
 assembling this array. The Rust test checks the aggregate and source hashes
 before it compares every model field by bits.
 
-Coverage uses `gcov -j -b /tmp/liblinear-l1/l1_reference_O0-linear.gcno`.
-Run gcov with `/tmp/liblinear-l1` as its working folder. Remove the `.gcda`
+Coverage uses `gcov -j -b $WORK/liblinear-l1/l1_reference_O0-linear.gcno`.
+Run gcov with `$WORK/liblinear-l1` as its working folder. Remove the `.gcda`
 files in that folder before each separate coverage run. Run all 28 solver
 5 and 6 corpus cases to get the combined corpus counts. Run each extra case
 alone to get its counts. The saved coverage rows use source line numbers,
