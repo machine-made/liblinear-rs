@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Compare small edge cases with C, and check the rules for the training input.
 //!
-//! `reference/small` holds 35 data sets of 1 to 60 rows. They have equal rows,
+//! `reference/small` holds 35 data sets of 1 to 52 rows. They have equal rows,
 //! empty rows, whole numbers and costs that put a value exactly on a limit.
 //! Some start from given weights, which are in a file with the ending `.init`.
 //! `scripts/freeze_models.sh` makes the C model files in `reference/small_models`.

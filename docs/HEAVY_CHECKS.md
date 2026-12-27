@@ -41,6 +41,28 @@ nothing about the other seven. Missed mutants and timeouts are findings to
 review, so `mutants` still exits with 0. `all` exits with 1 if one of the two
 checks failed, also after a `RESULT: DONE`.
 
+### Mutants that the tests still miss
+
+A full run on 2026-12-27 missed 286 of 2,859 mutants. 74 of them were in the
+Kani proofs, which `.cargo/mutants.toml` now leaves out. New tests catch 96 of
+the other 212. We read the code of the remaining 116. They stay in the count,
+because a rule by name would also hide mutants that a test can catch.
+
+| Kind of mutant | Why the tests miss it |
+|---|---|
+| `>` to `>=` where the code picks the larger or smaller of two numbers | At a tie both numbers are the same |
+| `<` to `<=` before a step that a tie makes zero, such as a loss of `c * 0 * 0` | The result is the same |
+| `*` to `/` with a label | The label is 1 or -1 |
+| The sums over the start weights in solvers 5 and 6 | These solvers start from zero |
+| The start value -1 of `gnorm1_init` | The first pass replaces it |
+| Checks of lengths, `idx < n` and `f < -1e32` | Input that passes `validate` never fails them |
+| `load_early`, `reject_row_length`, `draws_no_random_numbers` | They change the speed, not the result |
+| The `mutated` branches of `shrink`, `dual_svr` and `oneclass_svm` | Only the tests that must fail use them |
+| `sort`: the branch for `a < b` | Rust asks only if one number comes before the other |
+| `at_bound` always true | The gradient test beside it already needs a value on its bound |
+| `sum += size` to `-=`, and the start weights in the parameter search | The code squares the sum, and it replaces the start weights |
+| A strict limit such as `< 1e-12` to `<= 1e-12`, or `&&` to `\|\|` for two limits that fail together | Needs a rounded sum with exactly this value. For the solvers, 40,000 to 400,000 random data sets had none. For `fit_curve` and `search_c` we did not search |
+
 ## Logs
 
 The script prints the path of its log, a file in `target/heavy-checks/`.
