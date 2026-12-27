@@ -202,6 +202,9 @@ of Rust by the median of C, so lower is better for Rust:
 | Prediction time | 0.762 | 0.930 | 1.037 |
 | Peak memory | 0.869 | 1.133 | 1.728 |
 
+The prediction times favor Rust, because its `train` call scores the same rows
+just before.
+
 The CPU was an AMD Ryzen 9 9900X. Builds used rustc 1.101.0 in release mode and
 g++ 16.2.1 at `-O2`. See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for each
 pair, the method and the limits.

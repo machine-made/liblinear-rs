@@ -14,6 +14,8 @@ release mode. C used g++ 16.2.1 at `-O2`.
   **0.682 to 1.231**. Their geometric mean is **0.971**.
 - **Prediction:** C is faster in 6 of the 20 pairs. The ratios range from
   **0.762 to 1.037**. Their geometric mean is **0.930**.
+  These times favor Rust, because its `train` call scores the same rows just
+  before; see the method below.
 - **Peak memory:** C needs less in 15 of the 20 pairs. The ratios range from
   **0.869 to 1.728**. Their geometric mean is **1.133**.
 
@@ -55,7 +57,10 @@ on a9a (1.145).
 Rust's public `train` also validates the inputs and scores the training rows.
 The C `train` call does not score them. Rust's `predict` allocates its result;
 the C driver fills a result vector allocated before the clock starts. Both
-predict on the training rows. Peak RSS covers the whole process, including
+predict on the training rows. The prediction times favor Rust: its `train` call
+scored the same rows just before in the same process, so memory for the scores
+was already in use. The first prediction in a new process can take longer, and
+this report doesn't measure it. Peak RSS covers the whole process, including
 its case reader and retained model. It does not isolate solver workspace.
 The driver checksum checks the prediction count and sum. It does not replace
 the bit comparisons in [PARITY.md](PARITY.md).
@@ -64,8 +69,9 @@ In the self-test, the same C program ran against itself. The ratio was
 **1.02098**, inside the limits 0.97 and 1.03. In the rerun, all 40 time ratios
 stayed within 10 percent of the first run. The largest change was **3.360%**.
 Two training ratios on a9a are too close to 1 to call: solver 5 gave 0.997 and
-then 1.004, and solver 7 gave 1.007 and then 0.986. No results from different runs are averaged. Other programs
-used the machine for a short time at the start of the run.
+then 1.004, and solver 7 gave 1.007 and then 0.986. No results from different
+runs are averaged. Other programs used up to about one core for short times
+during the run.
 
 Five pairs exceed the memory follow-up limit of 1.5 times C: solvers 0, 1, 2,
 3 and 7 on rcv1_train.binary. No pair exceeds 2 times C for training or
@@ -125,7 +131,7 @@ The geometric mean over these 14 pairs is **0.773** for new against old and
 **0.878** for new against C. C is still faster with solver 7 on
 rcv1_train.binary and satimage.scale. On a9a with solver 7 the two are equal
 within the noise. The old program ran a second time in each round; its median
-stayed within 0.7 percent of the first. For all 14 pairs the model files of both
+stayed within 0.8 percent of the first. For all 14 pairs the model files of both
 commits equal those of the C program, byte for byte. All samples are in
 [reference/perf/speed_commits.json](../reference/perf/speed_commits.json).
 
