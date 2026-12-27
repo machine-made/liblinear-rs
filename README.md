@@ -194,20 +194,22 @@ Per-solver counts and the commands to reproduce them are in
 
 ## Measured speed and memory
 
-In the first run on 20 dataset and solver pairs, C LIBLINEAR trained faster in
-11 and this crate in 9. Two of them, a9a with solvers 5 and 7, changed sides in
-the rerun and are too close to call. This crate needs more memory in 15 of the
-20. Each value divides the median of Rust by the median of C, so lower is
-better for Rust:
+On 20 dataset and solver pairs, this crate trained faster than C LIBLINEAR in 15
+and C in 5, all five on a9a. Prediction is faster in 13; in the other 7, C is
+ahead by about 1 percent or less. Each value divides the median of Rust by the
+median of C, so lower is better for Rust:
 
-| | Lowest | Geometric mean | Highest |
-| --- | ---: | ---: | ---: |
-| Training time | 0.682 | 0.971 | 1.231 |
-| Prediction time | 0.762 | 0.930 | 1.037 |
-| Peak memory | 0.869 | 1.133 | 1.728 |
+| | Lowest | Geometric mean | Highest | C is better in |
+| --- | ---: | ---: | ---: | ---: |
+| Training time, `train_without_scores` | 0.613 | 0.824 | 1.047 | 5 of 20 |
+| Training time, `train` | 0.654 | 0.908 | 1.290 | 7 of 20 |
+| Prediction time | 0.792 | 0.947 | 1.007 | 7 of 20 |
+| Peak memory | 0.653 | 0.795 | 1.004 | 1 of 20 |
 
-The prediction times favor Rust, because its `train` call scores the same rows
-just before.
+`train` also scores the training rows, which C `train` does not do. Until the
+last report, only `train` was timed. `train_without_scores` does the same work
+as C. The memory gain since the last report is in the reader of the test cases,
+not in the solvers.
 
 The CPU was an AMD Ryzen 9 9900X. Builds used rustc 1.101.0 in release mode and
 g++ 16.2.1 at `-O2`. See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for each

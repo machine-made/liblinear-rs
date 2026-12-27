@@ -8,6 +8,11 @@ OUT is a new folder outside the repository. LIBLINEAR_REAL_DATA_CACHE selects
 the data cache of real_data_parity.py. The first commit is the base. It runs a
 second time as "again": the difference between the two is the noise.
 
+A commit whose example knows --with-scores runs twice: "COMMIT" times
+train_without_scores, which does the work of C train. "COMMIT+s" times train,
+which also scores the training rows. Older commits time train, so compare them
+with "COMMIT+s".
+
 Each model file and each file with the predictions for all rows must first equal
 the one of the C program, byte for byte. Then every round runs all programs
 once, and each round starts with another one.
@@ -76,6 +81,15 @@ def build_c(harness: ModuleType, out: Path) -> None:
         run(*compiler, "-w", parity.VENDOR / f"{name}.c", *library, "-o", out / f"{name}_c")
 
 
+def as_text(report: dict[str, dict[str, list]]) -> str:
+    """JSON with one line for each case and program, so that a new report is a small change."""
+    cases = []
+    for case, samples in report.items():
+        lines = [f"  {json.dumps(name)}: {json.dumps(runs)}" for name, runs in samples.items()]
+        cases.append(f" {json.dumps(case)}: {{\n" + ",\n".join(lines) + "\n }")
+    return "{\n" + ",\n".join(cases) + "\n}\n"
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         raise SystemExit("Use: speed_commits.py OUT COMMIT...")
@@ -106,6 +120,13 @@ def main() -> int:
     folders = {commit: build_rust(commit, out) for commit in commits}
     build_c(harness, out)
     programs = {commit: folder / "examples/speed_vs_c" for commit, folder in folders.items()}
+    # Programs that get an option when they run.
+    options: dict[str, list[str]] = {}
+    for commit in commits:
+        example = subprocess.run(["git", "-C", str(ROOT), "show", f"{commit}:examples/speed_vs_c.rs"],
+                                 check=True, capture_output=True, text=True).stdout
+        if "--with-scores" in example:
+            programs[f"{commit}+s"], options[f"{commit}+s"] = programs[commit], ["--with-scores"]
     programs["again"] = programs[commits[0]]
     programs["C"] = out / "speed_c"
 
@@ -120,11 +141,11 @@ def main() -> int:
         cases[name, solver] = case = out / f"{name}-{solver}.case.txt"
         run(sys.executable, "-I", parity.CONVERTER, text, case, solver,
             p["C"], p["eps"], p["bias"], p["p"], p["nu"])
-        options = ["-s", solver, "-c", p["C"], "-e", p["eps"], "-B", p["bias"], "-p", p["p"], "-q"]
-        run(out / "train_c", *options, text, out / "c.model")
+        flags = ["-s", solver, "-c", p["C"], "-e", p["eps"], "-B", p["bias"], "-p", p["p"], "-q"]
+        run(out / "train_c", *flags, text, out / "c.model")
         run(out / "predict_c", text, out / "c.model", out / "c.labels")
         for commit, folder in folders.items():
-            run(folder / "liblinear-train", *options, text, out / "rust.model")
+            run(folder / "liblinear-train", *flags, text, out / "rust.model")
             if (out / "c.model").read_bytes() != (out / "rust.model").read_bytes():
                 raise SystemExit(f"Different model: {name}, solver {solver}, {commit}")
             run(folder / "liblinear-predict", text, out / "rust.model", out / "rust.labels")
@@ -134,20 +155,20 @@ def main() -> int:
           f" for each of {len(commits)} commits")
 
     names = list(programs)
-    report: dict[str, object] = {}
+    report: dict[str, dict[str, list]] = {}
     for (name, solver), case in cases.items():
         samples: dict[str, list[dict[str, float]]] = {n: [] for n in names}
         for n in names:  # one run each to warm up
-            harness.measure(programs[n], case, out / "rss.txt")
+            harness.measure(programs[n], case, out / "rss.txt", *options.get(n, []))
         for i in range(rounds):
             first = i % len(names)
             for n in names[first:] + names[:first]:
-                samples[n].append(harness.measure(programs[n], case, out / "rss.txt"))
+                samples[n].append(harness.measure(programs[n], case, out / "rss.txt", *options.get(n, [])))
         # The prediction files are equal by bytes. The sum checks each timed run.
         if len({s["checksum"] for runs in samples.values() for s in runs}) != 1:
             raise SystemExit(f"The predictions differ: {name}, solver {solver}")
         report[f"{name} solver {solver}"] = samples
-        (out / ("samples-any-data.json" if any_data else "samples.json")).write_text(json.dumps(report, indent=1) + "\n")
+        (out / ("samples-any-data.json" if any_data else "samples.json")).write_text(as_text(report))
         time = {n: median(s["train_seconds"] for s in runs) for n, runs in samples.items()}
         memory = {n: median(s["peak_rss_kib"] for s in runs) for n, runs in samples.items()}
         print(f"\n{name}, solver {solver}: train ms, time / base, time / C, peak memory / base")
