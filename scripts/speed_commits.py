@@ -125,7 +125,7 @@ def main() -> int:
     for commit in commits:
         example = subprocess.run(["git", "-C", str(ROOT), "show", f"{commit}:examples/speed_vs_c.rs"],
                                  check=True, capture_output=True, text=True).stdout
-        if "--with-scores" in example:
+        if 'option == "--with-scores"' in example:
             programs[f"{commit}+s"], options[f"{commit}+s"] = programs[commit], ["--with-scores"]
     programs["again"] = programs[commits[0]]
     programs["C"] = out / "speed_c"

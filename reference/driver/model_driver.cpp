@@ -7,6 +7,7 @@
 #include "ref_driver.cpp"
 #undef main
 
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -35,8 +36,10 @@ std::vector<double> read_start_weights(std::string path) {
     std::string word;
     while (input >> word) {
         char* end = nullptr;
+        errno = 0;
         weights.push_back(std::strtod(word.c_str(), &end));
-        require(*end == '\0' && std::isfinite(weights.back()), "The start weights are not valid.");
+        require(end == word.c_str() + word.size() && errno == 0 && std::isfinite(weights.back()),
+                "The start weights are not valid.");
     }
     require(!input.is_open() || !weights.empty(), "The file of start weights is empty.");
     return weights;

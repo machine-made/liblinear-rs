@@ -67,7 +67,8 @@ make_files O2 -O2
 make_files sanitizer -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
 diff -rq "$work/O0" "$work/O2"
 diff -rq "$work/O0" "$work/sanitizer"
-# Compare the folders that exist before a missing one is written.
+# Compare the folders that exist before a missing one is written. The second
+# loop compares again, because another run can write a folder in between.
 for folder in "${folders[@]}"; do
     saved="$repo/reference/$folder"
     if [[ -n "$mode" || -e "$saved" ]]; then
@@ -84,6 +85,8 @@ for folder in "${folders[@]}"; do
         mv -T "$new/$folder" "$saved"
         rmdir "$new"
         new=
+    else
+        diff -rq "$saved" "$work/O2/$folder"
     fi
     count=$(cat "$work/O2/$folder"/*.txt | grep -c '^== ')
     echo "$count model files equal in builds O0, O2 and sanitizer and in reference/$folder"
