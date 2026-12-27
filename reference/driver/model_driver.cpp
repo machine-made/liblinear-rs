@@ -2,6 +2,7 @@
 // Train on one case and save one LIBLINEAR model file for each of its solvers.
 // Each file is also loaded with the C reader. The loaded model must give the
 // same decision values by bits and the same file when it is saved again.
+// A file CASE.init beside CASE.txt holds the start weights, one on each line.
 #define main ref_driver_main
 #include "ref_driver.cpp"
 #undef main
@@ -22,6 +23,16 @@ std::string read_text(const std::string& path) {
     std::ostringstream text;
     text << input.rdbuf();
     return text.str();
+}
+
+std::vector<double> read_start_weights(std::string path) {
+    path.replace(path.size() - 4, 4, ".init");
+    std::ifstream input(path);
+    std::vector<double> weights;
+    double value;
+    while (input >> value) weights.push_back(value);
+    require(!input.is_open() || input.eof(), "The start weights are not valid.");
+    return weights;
 }
 
 void save_run(Case& c, int solver, const std::string& path) {
@@ -66,6 +77,8 @@ int main(int argc, char** argv) {
         std::setlocale(LC_ALL, "C");
         set_print_string_function(quiet);
         Case c = read_case(argv[1]);
+        std::vector<double> start = read_start_weights(argv[1]);
+        c.param.init_sol = start.empty() ? nullptr : start.data();
         for (int solver : c.solvers)
             save_run(c, solver, std::string(argv[2]) + ".solver" + std::to_string(solver) + ".model");
         return 0;

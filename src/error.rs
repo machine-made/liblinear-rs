@@ -236,3 +236,17 @@ impl Error {
         Self::index(if start < length { length } else { start }, length)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn a_range_error_names_the_first_index_past_the_end() {
+        let index = |start| match Error::range(start, 5) {
+            Error::Index { index, length: 5 } => Some(index),
+            _ => None,
+        };
+        assert_eq!([2, 5, 7].map(index), [Some(5), Some(5), Some(7)]);
+    }
+}
