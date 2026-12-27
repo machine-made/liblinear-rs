@@ -17,6 +17,8 @@
 - `train` scores the training rows once instead of twice
 - Solvers 5 and 6 keep their columns in one block. They need less memory
 - Solver 4 looks up the weights of one feature once
+- Solvers 1, 3, 7, 12 and 13 keep the values of a row together and train faster. The result bits stay the same
+- Solver 4 keeps the sums of up to four classes in registers and trains faster. The result bits stay the same
 - Lowered the minimum Rust version from 1.99.1 to 1.88
 - Added saved C results for all these calls in `reference/interface`, and a script that makes them again with three builds, one with sanitizers
 - Added a comparison of training time, prediction time and peak memory with LIBLINEAR 2.50 on 20 real dataset and solver pairs

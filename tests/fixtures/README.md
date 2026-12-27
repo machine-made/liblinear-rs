@@ -9,8 +9,8 @@ for level in 0 2; do
   g++ -x c++ -std=c++11 -O$level tests/fixtures/sigmoid_table.c -o target/sigmoid_table
   target/sigmoid_table > target/sigmoid_table_O$level.json
 done
-cmp target/sigmoid_table_O0.json target/sigmoid_table_O2.json
-cp target/sigmoid_table_O2.json tests/fixtures/sigmoid_table.json
+cmp target/sigmoid_table_O0.json target/sigmoid_table_O2.json &&
+  cp target/sigmoid_table_O2.json tests/fixtures/sigmoid_table.json
 ```
 
 `row_weights.json` comes from a changed copy of the C source. Make or check it
