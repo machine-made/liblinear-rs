@@ -8,8 +8,21 @@
 
 use crate::{
     Error, Feature, Parameter,
-    l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, sparse_axpy, sparse_dot},
+    l2r_l2_svc::{at, same_len, shuffle_prefix, sparse_axpy, sparse_dot},
 };
+
+/// What one step reads and writes for a row. The values move with the row in
+/// each shuffle, as in `dual_l1l2_svc`.
+struct State<'a> {
+    row: &'a [Feature],
+    y: f64,
+    /// The squared norm of the row.
+    xtx: f64,
+    /// The pair of dual values. Their sum is the cost of the row.
+    alpha: [f64; 2],
+    /// The row number before the shuffles.
+    number: usize,
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -33,57 +46,47 @@ pub(crate) fn solve(
         Some(costs) => at(costs, i).copied(),
         None => Ok(if yi > 0.0 { cp } else { cn }),
     };
-    let mut xtx = vec![0.0; l];
-    let mut index: Vec<_> = (0..l).collect();
-    let alpha_len = l.checked_mul(2).ok_or_else(Error::overflow)?;
-    let mut alpha = vec![0.0; alpha_len];
     let mut innereps = 1.0e-2;
     let innereps_min = if 1.0e-8 < parameter.eps {
         1.0e-8
     } else {
         parameter.eps
     };
-    for (i, &yi) in y.iter().enumerate() {
-        let bound = row_cost(i, yi)?;
+    w.fill(0.0);
+    let mut states = Vec::with_capacity(l);
+    for (number, (row, &y)) in rows.iter().zip(y).enumerate() {
+        let bound = row_cost(number, y)?;
         let initial = 0.001 * bound;
         let first = if initial < 1.0e-8 { initial } else { 1.0e-8 };
-        let even = i.checked_mul(2).ok_or_else(Error::overflow)?;
-        let odd = even.checked_add(1).ok_or_else(Error::overflow)?;
-        *at_mut(&mut alpha, even)? = first;
-        *at_mut(&mut alpha, odd)? = bound - first;
-    }
-    w.fill(0.0);
-    for (i, (row, &yi)) in rows.iter().zip(y).enumerate() {
-        let xtx_i = at_mut(&mut xtx, i)?;
+        let mut xtx = 0.0;
         for feature in *row {
-            *xtx_i += feature.value * feature.value;
+            xtx += feature.value * feature.value;
         }
-        let even = i.checked_mul(2).ok_or_else(Error::overflow)?;
-        let alpha_even = *at(&alpha, even)?;
-        sparse_axpy(yi * alpha_even, row, w);
+        sparse_axpy(y * first, row, w);
+        states.push(State {
+            row,
+            y,
+            xtx,
+            alpha: [first, bound - first],
+            number,
+        });
     }
     let mut iter = 0usize;
     while iter < 300 {
-        shuffle_prefix(&mut index, l, random)?;
+        shuffle_prefix(&mut states, l, random)?;
         let mut newton_iter = 0usize;
         let mut gmax = 0.0;
-        for &i in &index {
-            let yi = *at(y, i)?;
-            let row = *at(rows, i)?;
-            let bound = row_cost(i, yi)?;
-            let a = *at(&xtx, i)?;
-            let b = yi * sparse_dot(w, row);
-            let even = i.checked_mul(2).ok_or_else(Error::overflow)?;
-            let odd = even.checked_add(1).ok_or_else(Error::overflow)?;
-            let mut ind1 = even;
-            let mut ind2 = odd;
-            let mut sign = 1.0;
-            if 0.5 * a * (*at(&alpha, ind2)? - *at(&alpha, ind1)?) + b < 0.0 {
-                ind1 = odd;
-                ind2 = even;
-                sign = -1.0;
-            }
-            let alpha_old = *at(&alpha, ind1)?;
+        for state in &mut states {
+            let (yi, a) = (state.y, state.xtx);
+            let bound = row_cost(state.number, yi)?;
+            let b = yi * sparse_dot(w, state.row);
+            let [first, second] = state.alpha;
+            let swapped = 0.5 * a * (second - first) + b < 0.0;
+            let (alpha_old, sign) = if swapped {
+                (second, -1.0)
+            } else {
+                (first, 1.0)
+            };
             let mut z = alpha_old;
             if bound - z < 0.5 * bound {
                 z = 0.1 * z;
@@ -107,9 +110,12 @@ pub(crate) fn solve(
                 inner_iter = inner_iter.checked_add(1).ok_or_else(Error::overflow)?;
             }
             if inner_iter > 0 {
-                *at_mut(&mut alpha, ind1)? = z;
-                *at_mut(&mut alpha, ind2)? = bound - z;
-                sparse_axpy(sign * (z - alpha_old) * yi, row, w);
+                state.alpha = if swapped {
+                    [bound - z, z]
+                } else {
+                    [z, bound - z]
+                };
+                sparse_axpy(sign * (z - alpha_old) * yi, state.row, w);
             }
         }
         iter = iter.checked_add(1).ok_or_else(Error::overflow)?;
