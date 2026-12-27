@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use liblinear::{Model, SolverType, read_problem};
+use liblinear::{Model, Parameter, SolverType, read_problem, train, train_without_scores};
 use serde_json::Value;
 
 fn reference() -> PathBuf {
@@ -81,6 +81,36 @@ fn parses_all_158_cases_with_header_counts() {
                 assert_eq!(last.index, problem.nr_feature + 1);
                 assert_eq!(last.value.to_bits(), problem.bias.to_bits());
             }
+        }
+    }
+}
+
+#[test]
+fn training_without_scores_gives_the_same_model() {
+    for path in files(&reference().join("corpus"), "txt") {
+        let problem = read_problem(&path).unwrap();
+        for &solver_type in &problem.solvers {
+            let parameter = Parameter {
+                solver_type,
+                ..problem.parameter.clone()
+            };
+            let mut scored = train(&problem, &parameter).unwrap();
+            let bare = train_without_scores(&problem, &parameter).unwrap();
+            assert_eq!(scored.predictions.len(), problem.rows.len());
+            assert_eq!(
+                bare.decision_values(&problem).unwrap(),
+                scored.decision_values
+            );
+            assert_eq!(bare.predict(&problem).unwrap(), scored.predictions);
+            scored.decision_values.clear();
+            scored.predictions.clear();
+            // Debug text shows the sign of zero, which == does not.
+            assert_eq!(
+                format!("{bare:?}"),
+                format!("{scored:?}"),
+                "{}",
+                path.display()
+            );
         }
     }
 }

@@ -19,8 +19,11 @@ use std::{
 use crate::{
     Error, Model, Parameter, ParameterSearch, Problem, SolverType,
     cross_validation_with_row_weights, cross_validation_with_threads, find_parameters_with_threads,
-    format::general, libsvm::read_row_weights, read_libsvm, select::matches, train,
-    train_with_row_weights,
+    format::general,
+    libsvm::read_row_weights,
+    read_libsvm,
+    select::matches,
+    train::{train_rows, train_without_scores},
 };
 
 const TRAIN_HELP: &str = "\
@@ -355,8 +358,8 @@ fn train_command(
         return report_folds(&problem, &options, &targets, out);
     }
     let model = match &row_weights {
-        Some(all) => train_with_row_weights(&problem, &options.parameter, all)?,
-        None => train(&problem, &options.parameter)?,
+        Some(all) => train_rows(&problem, &options.parameter, all)?,
+        None => train_without_scores(&problem, &options.parameter)?,
     };
     model.save(&options.model)?;
     if options.json {

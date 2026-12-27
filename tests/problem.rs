@@ -14,7 +14,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use liblinear::{SolverType, read_problem};
+use liblinear::{
+    Error, Feature, Parameter, Problem, SolverType, read_problem, train, train_without_scores,
+};
 
 static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
 
@@ -143,4 +145,61 @@ fn all_solver_numbers_match_the_reference_enum() {
     for number in [-1, 8, 10, 14, 20, 22] {
         assert_ne!(SolverType::try_from(number).unwrap_err().to_string(), "");
     }
+}
+
+#[test]
+fn both_train_calls_refuse_the_same_wrong_rows() {
+    let parameter = Parameter::new(SolverType::L2rL2lossSvc);
+    // Out of order, repeated, zero and above the range. The first row has as
+    // many entries as its first and last index span.
+    for indices in [[1, 3, 2, 4], [1, 2, 2, 4], [0, 1, 2, 3], [2, 3, 4, 5]] {
+        let mut problem = Problem::new(
+            vec![1.0, -1.0],
+            vec![
+                (1..=4).map(|index| Feature { index, value: 1.0 }).collect(),
+                (1..=4)
+                    .map(|index| Feature { index, value: -1.0 })
+                    .collect(),
+            ],
+            -1.0,
+        )
+        .unwrap();
+        assert!(train_without_scores(&problem, &parameter).is_ok());
+        for (feature, index) in problem.rows[0].iter_mut().zip(indices) {
+            feature.index = index;
+        }
+        let expected = train(&problem, &parameter).unwrap_err().to_string();
+        let error = train_without_scores(&problem, &parameter).unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        assert!(expected.contains("ordered indices"), "{expected}");
+    }
+}
+
+#[test]
+fn line_ends_and_blank_lines_do_not_change_the_problem() {
+    let text = case("1 1:1 3:2");
+    with_case(&text, |path| {
+        let expected = read_problem(path).unwrap();
+        for changed in [
+            text.replace('\n', "\r\n"),
+            text.replace('\n', "\n \n\n"),
+            text.trim_end().to_owned(),
+        ] {
+            with_case(&changed, |path| {
+                assert_eq!(read_problem(path).unwrap(), expected);
+            });
+        }
+    });
+}
+
+#[test]
+fn an_error_names_its_line_and_text_must_be_utf8() {
+    let text = case("1 1:1");
+    let line = text.lines().count();
+    with_case(&text.replace("1 1:1", "1 1:x"), |path| {
+        let error = read_problem(path).unwrap_err().to_string();
+        assert!(error.contains(&format!("{line}")), "{error}");
+        std::fs::write(path, [text.as_bytes(), b"\xff 1:1\n"].concat()).unwrap();
+        assert!(matches!(read_problem(path), Err(Error::Io(_))));
+    });
 }

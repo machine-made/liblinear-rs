@@ -1,81 +1,99 @@
 # Performance against LIBLINEAR 2.50
 
 These measurements compare this crate with the unchanged C library on 20
-dataset and solver pairs. The date is 2026-12-27 and the commit is `eb25477`.
+dataset and solver pairs. The date is 2026-12-27 and the commit is `4b3a92b`.
 A ratio below 1 means Rust uses less time or memory. Each ratio divides the
 Rust median by the C median. The first run supplies the table; the rerun stays
 separate.
+
+**The timed training call has changed.** C `train` does not score the training
+rows, but `train` in this crate does. Since this report the training column
+times the new call `train_without_scores`, which does the same work as C `train`
+and gives the same model. The next column shows `train`, the call of the earlier
+reports.
 
 The CPU was an AMD Ryzen 9 9900X, x86_64, with one thread per process. The
 kernel was Linux 7.3.10-5-omarchy. Rust used rustc 1.101.0 (2026-12-22) in
 release mode. C used g++ 16.2.1 at `-O2`.
 
-- **Training:** C is faster in 11 of the 20 pairs. The ratios range from
-  **0.682 to 1.231**. Their geometric mean is **0.971**.
-- **Prediction:** C is faster in 6 of the 20 pairs. The ratios range from
-  **0.762 to 1.037**. Their geometric mean is **0.930**.
-  These times favor Rust, because its `train` call scores the same rows just
-  before; see the method below.
-- **Peak memory:** C needs less in 15 of the 20 pairs. The ratios range from
-  **0.869 to 1.728**. Their geometric mean is **1.133**.
+- **Training:** C is faster in 5 of the 20 pairs, all on a9a, by 0.4 to 4.7
+  percent, and by up to 8.4 percent in the rerun. The ratios range from **0.613 to 1.047**. Their geometric mean is
+  **0.824**.
+- **`train`, which also scores the training rows:** C is faster in 7 of the 20
+  pairs. The ratios range from **0.654 to 1.290**. Their geometric mean is
+  **0.908**.
+- **Prediction:** C is faster in 7 of the 20 pairs, all on a9a, by less than 1
+  percent. The ratios range from **0.792 to 1.007**. Their geometric mean is
+  **0.947**.
+- **Peak memory:** C needs less in 1 of the 20 pairs. The ratios range from
+  **0.653 to 1.004**. Their geometric mean is **0.795**. The gain over the
+  earlier report is in the reader of the test cases, not in the solvers; see
+  below.
 
-| Dataset | Solver | Train Rust/C | Predict Rust/C | Peak RSS Rust/C |
-| --- | ---: | ---: | ---: | ---: |
-| a9a | 0 | 1.020 | 0.935 | 1.042 |
-| a9a | 1 | 0.682 | 0.833 | 1.027 |
-| a9a | 2 | 1.096 | 0.916 | 1.054 |
-| a9a | 3 | 0.739 | 0.827 | 1.036 |
-| a9a | 5 | 0.997 | 0.762 | 0.869 |
-| a9a | 6 | 1.089 | 0.768 | 0.874 |
-| a9a | 7 | 1.007 | 0.801 | 1.011 |
-| rcv1_train.binary | 0 | 0.949 | 1.021 | 1.613 |
-| rcv1_train.binary | 1 | 0.981 | 1.037 | 1.718 |
-| rcv1_train.binary | 2 | 1.019 | 1.019 | 1.621 |
-| rcv1_train.binary | 3 | 0.900 | 1.033 | 1.728 |
-| rcv1_train.binary | 5 | 1.014 | 0.934 | 1.079 |
-| rcv1_train.binary | 6 | 1.061 | 0.951 | 1.053 |
-| rcv1_train.binary | 7 | 1.153 | 1.025 | 1.705 |
-| satimage.scale | 4 | 0.699 | 0.898 | 1.009 |
-| satimage.scale | 2 | 1.149 | 0.982 | 1.004 |
-| cpusmall_scale | 11 | 1.231 | 0.972 | 0.936 |
-| cpusmall_scale | 12 | 0.825 | 0.990 | 0.944 |
-| cpusmall_scale | 13 | 0.907 | 0.985 | 0.939 |
-| a9a | 21 | 1.145 | 1.008 | 1.063 |
+| Dataset | Solver | Train Rust/C | `train` with scores Rust/C | Predict Rust/C | Peak RSS Rust/C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| a9a | 0 | 1.012 | 1.112 | 1.007 | 0.937 |
+| a9a | 1 | 0.665 | 0.681 | 1.007 | 0.985 |
+| a9a | 2 | 1.038 | 1.216 | 1.004 | 0.929 |
+| a9a | 3 | 0.696 | 0.737 | 1.007 | 0.984 |
+| a9a | 5 | 1.004 | 1.019 | 1.005 | 0.858 |
+| a9a | 6 | 1.047 | 1.172 | 1.005 | 0.872 |
+| a9a | 7 | 0.983 | 1.015 | 1.006 | 1.004 |
+| rcv1_train.binary | 0 | 0.613 | 0.654 | 0.936 | 0.714 |
+| rcv1_train.binary | 1 | 0.663 | 0.782 | 0.936 | 0.709 |
+| rcv1_train.binary | 2 | 0.708 | 0.775 | 0.929 | 0.712 |
+| rcv1_train.binary | 3 | 0.750 | 0.789 | 0.930 | 0.707 |
+| rcv1_train.binary | 5 | 0.964 | 0.997 | 0.792 | 0.706 |
+| rcv1_train.binary | 6 | 0.865 | 0.971 | 0.814 | 0.715 |
+| rcv1_train.binary | 7 | 0.740 | 0.839 | 0.939 | 0.705 |
+| satimage.scale | 4 | 0.678 | 0.693 | 0.870 | 0.680 |
+| satimage.scale | 2 | 0.788 | 0.807 | 0.867 | 0.653 |
+| cpusmall_scale | 11 | 0.913 | 1.285 | 0.958 | 0.742 |
+| cpusmall_scale | 12 | 0.793 | 0.818 | 0.989 | 0.789 |
+| cpusmall_scale | 13 | 0.796 | 0.914 | 0.988 | 0.785 |
+| a9a | 21 | 1.013 | 1.290 | 0.992 | 0.876 |
 
-The largest training ratios are solver 11 on cpusmall_scale (1.231), solver 7
-on rcv1_train.binary (1.153), solver 2 on satimage.scale (1.149) and solver 21
-on a9a (1.145).
+The largest training ratios are solver 6 (1.047) and solver 2 (1.038), both on
+a9a. With `train` they are solver 21 on a9a (1.290) and solver 11 on
+cpusmall_scale (1.285). These two train in a few milliseconds or less, so the
+extra pass over the rows weighs most there.
 
 ## Method
 
 1. Use all 20 pairs from the passing real-data parity report, with its parameters. Check the pinned download and text hashes. Keep the data outside the repository.
 2. Build the unchanged C sources with `g++ -std=c++11 -O2`, as in `reference/BUILD.md`. Reuse the reference case reader. Build the Rust example with `cargo build --locked --release --example speed_vs_c`.
-3. Warm up each program once per pair. Run ten C/Rust pairs in that order, one thread per process, at nice 19 under `jobscope`.
+3. Warm up each program once per pair. Run ten rounds of C, `train_without_scores` and `train` in that order, one thread per process, at nice 19 under `jobscope`.
 4. Use a monotonic clock inside each process around train and predict calls only. Leave file reads, startup and output outside the clocks.
 5. Record the median, minimum and maximum of each time. Use GNU time `%M` for each process peak RSS in KiB. Report its median and range, plus the Rust/C ratios.
 
-Rust's public `train` also validates the inputs and scores the training rows.
-The C `train` call does not score them. Rust's `predict` allocates its result;
-the C driver fills a result vector allocated before the clock starts. Both
-predict on the training rows. The prediction times favor Rust: its `train` call
-scored the same rows just before in the same process, so memory for the scores
-was already in use. This report does not measure the first prediction in a new
-process. Peak RSS covers the whole process, including its case reader and
-retained model. It does not isolate solver workspace.
+`train_without_scores` also validates the inputs, which C `train` does not do.
+Rust's `predict` allocates its result; the C driver fills a result vector
+allocated before the clock starts. Both predict on the training rows. The
+prediction column is measured after `train_without_scores`, so neither program
+has scored the rows before. In the earlier reports, `train` had scored the same
+rows just before, and that made the prediction of this crate look faster than it
+was.
+
+Peak RSS covers the whole process, including its case reader and retained model.
+It does not isolate solver workspace. The earlier report showed up to 1.73 times
+the memory of C on rcv1_train.binary. That memory was in `read_problem`, which
+reads the test cases for this comparison: it held the whole text of a file and
+spare room in each row. Now it reads line by line. The solvers need as much
+memory as before.
 The driver checksum checks the prediction count and sum. It does not replace
 the bit comparisons in [PARITY.md](PARITY.md).
 
 In the self-test, the same C program ran against itself. The ratio was
-**1.02098**, inside the limits 0.97 and 1.03. In the rerun, all 40 time ratios
-stayed within 10 percent of the first run. The largest change was **3.360%**.
-Two training ratios on a9a are too close to 1 to call: solver 5 gave 0.997 and
-then 1.004, and solver 7 gave 1.007 and then 0.986. No results from different
-runs are averaged. Other programs used up to about one core for short times
-during the run.
+**0.99551**, inside the limits 0.97 and 1.03. In the rerun, all 60 time ratios
+stayed within 10 percent of the first run. The largest change was **4.421%**.
+C was faster in the same 5 training pairs and the same 7 prediction pairs in
+both runs. Two of them, solvers 0 and 21 on
+a9a, are too close to call: this crate was faster in 2 to 5 of 10 rounds. No
+results from different runs are averaged. Other programs used up to about one
+core for short times during the run.
 
-Five pairs exceed the memory follow-up limit of 1.5 times C: solvers 0, 1, 2,
-3 and 7 on rcv1_train.binary. No pair exceeds 2 times C for training or
-prediction.
+No pair exceeds the memory follow-up limit of 1.5 times C. No pair exceeds 2
+times C for training or prediction.
 
 These numbers do not show performance on other machines, other datasets or
 other parameters. They do not test multiple threads. Different case readers
@@ -84,10 +102,8 @@ The JSON contains both runs, all samples, compiler versions, the source commit,
 and hashes of the data, cases, harness and binaries:
 [reference/perf/speed_vs_c.json](../reference/perf/speed_vs_c.json).
 
-An earlier version of this page showed measurements of 2026-12-07. They used an
-Intel Xeon E5-2620 v3, rustc 1.99.1 and g++ 15.2.0. The machine, the compilers
-and the code are all different now. So the difference between the two tables is
-not the effect of any one change.
+Earlier versions of this page showed measurements of 2026-12-07 on another
+machine and of `eb25477` on this machine.
 
 Run the following from any directory. Replace both absolute paths. A new
 baseline run refuses to overwrite a saved report: first move that report to
@@ -107,35 +123,49 @@ jobscope python3 -I /absolute/repo/scripts/speed_vs_c.py --rerun
 
 `scripts/speed_commits.py` times commits of this repository against each other
 and against C, on the same machine in the same rounds. This run compares
-`eb25477`, which made solvers 1, 3, 4, 7, 12 and 13 faster, with `f550aa5`, the
-commit before it. Each value divides medians of 15 rounds.
+`4b3a92b` with `eb25477`, the commit of the report before. Each value divides
+medians of 15 rounds. "New/old" compares `train_without_scores` with the old
+`train`. "Both `train`" compares the same call in both commits, so it shows the
+effect of the faster code alone.
 
-| Dataset | Solver | New/old | Old/C | New/C |
-| --- | ---: | ---: | ---: | ---: |
-| a9a | 1 | 0.667 | 1.035 | 0.691 |
-| a9a | 3 | 0.686 | 1.083 | 0.743 |
-| a9a | 4 | 0.677 | 1.155 | 0.782 |
-| a9a | 7 | 0.873 | 1.151 | 1.005 |
-| rcv1_train.binary | 1 | 0.860 | 1.119 | 0.963 |
-| rcv1_train.binary | 3 | 0.831 | 1.074 | 0.893 |
-| rcv1_train.binary | 4 | 0.577 | 1.256 | 0.724 |
-| rcv1_train.binary | 7 | 0.974 | 1.196 | 1.165 |
-| satimage.scale | 1 | 0.908 | 1.093 | 0.992 |
-| satimage.scale | 3 | 0.904 | 1.080 | 0.977 |
-| satimage.scale | 4 | 0.574 | 1.215 | 0.697 |
-| satimage.scale | 7 | 0.896 | 1.219 | 1.093 |
-| cpusmall_scale | 12 | 0.747 | 1.100 | 0.821 |
-| cpusmall_scale | 13 | 0.798 | 1.152 | 0.919 |
+| Dataset | Solver | New/old | New/old, both `train` | Old/C | New/C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| a9a | 1 | 0.977 | 1.001 | 0.682 | 0.666 |
+| a9a | 2 | 0.944 | 1.093 | 1.085 | 1.025 |
+| a9a | 3 | 0.963 | 1.022 | 0.728 | 0.702 |
+| a9a | 4 | 0.996 | 1.005 | 0.780 | 0.777 |
+| a9a | 7 | 0.972 | 1.013 | 1.003 | 0.975 |
+| rcv1_train.binary | 1 | 0.672 | 0.777 | 1.000 | 0.672 |
+| rcv1_train.binary | 2 | 0.684 | 0.747 | 1.022 | 0.699 |
+| rcv1_train.binary | 3 | 0.840 | 0.895 | 0.894 | 0.751 |
+| rcv1_train.binary | 4 | 0.925 | 0.934 | 0.733 | 0.678 |
+| rcv1_train.binary | 7 | 0.654 | 0.741 | 1.180 | 0.772 |
+| satimage.scale | 1 | 0.885 | 0.891 | 0.910 | 0.805 |
+| satimage.scale | 2 | 0.682 | 0.700 | 1.133 | 0.773 |
+| satimage.scale | 3 | 0.906 | 0.936 | 0.866 | 0.784 |
+| satimage.scale | 4 | 0.980 | 0.999 | 0.695 | 0.681 |
+| satimage.scale | 7 | 0.848 | 0.857 | 1.096 | 0.929 |
+| cpusmall_scale | 11 | 0.735 | 1.020 | 1.237 | 0.909 |
+| cpusmall_scale | 12 | 0.984 | 1.005 | 0.809 | 0.795 |
+| cpusmall_scale | 13 | 0.880 | 1.008 | 0.905 | 0.796 |
 
-The geometric mean over these 14 pairs is **0.773** for new against old and
-**0.878** for new against C. C is still faster with solver 7 on
-rcv1_train.binary and satimage.scale. On a9a with solver 7 the two are equal
-within the noise. The old program ran a second time in each round; its median
-stayed within 0.8 percent of the first. For all 14 pairs the model files of both
+The geometric means over these 18 pairs are **0.854** for new against old,
+**0.917** for the same call in both, and **0.782** for new against C. `train`
+itself takes up to 30 percent less time on satimage.scale and rcv1_train.binary.
+On a9a and cpusmall_scale it did not become faster, and on a9a with solver 2 it
+takes 9 percent more. The new reader explains this: the old one left free memory
+behind, and `train` used it for the scores. With the old reader put back into
+the new code, `train` was not slower than before in a separate test. The old program ran a second time in each
+round; its median stayed within 1.2 percent of the first, except for solver 7 on
+rcv1_train.binary with 4.5 percent. For all 18 pairs the model files of both
 commits equal those of the C program, byte for byte. All samples are in
 [reference/perf/speed_commits.json](../reference/perf/speed_commits.json).
 
 ```sh
 export LIBLINEAR_REAL_DATA_CACHE=/absolute/cache
-python3 -I /absolute/repo/scripts/speed_commits.py /absolute/new-folder f550aa5 eb25477
+PAIRS="a9a:1 a9a:2 a9a:3 a9a:4 a9a:7 rcv1_train.binary:1 rcv1_train.binary:2 \
+  rcv1_train.binary:3 rcv1_train.binary:4 rcv1_train.binary:7 satimage.scale:1 \
+  satimage.scale:2 satimage.scale:3 satimage.scale:4 satimage.scale:7 \
+  cpusmall_scale:11 cpusmall_scale:12 cpusmall_scale:13" \
+  python3 -I /absolute/repo/scripts/speed_commits.py /absolute/new-folder eb25477 4b3a92b
 ```

@@ -27,7 +27,7 @@
 //! # Ok::<(), liblinear::Error>(())
 //! ```
 
-use crate::{Error, Feature, Parameter, Problem, SolverType};
+use crate::{Error, Feature, Parameter, Problem, SolverType, l2r_l2_svc::at};
 
 /// A fitted model and its outputs for the input rows.
 ///
@@ -219,6 +219,20 @@ impl Model {
         &self,
         rows: impl ExactSizeIterator<Item = &'a [Feature]>,
     ) -> Result<Vec<Vec<f64>>, Error> {
+        let mut result = Vec::with_capacity(rows.len());
+        self.each_row_of_scores(rows, |values| {
+            result.push(values.to_vec());
+            Ok(())
+        })?;
+        Ok(result)
+    }
+
+    /// Call `use_row` with the scores of each row. All rows share one buffer.
+    fn each_row_of_scores<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a [Feature]>,
+        mut use_row: impl FnMut(&[f64]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let n = self
             .nr_feature
             .checked_add(usize::from(self.bias >= 0.0))
@@ -235,9 +249,9 @@ impl Model {
             .weights
             .get(..width)
             .ok_or_else(|| Error::range(width, self.weights.len()))?;
-        let mut result = Vec::with_capacity(rows.len());
+        let mut values = vec![0.0; columns];
         for row in rows {
-            let mut values = vec![0.0; columns];
+            values.fill(0.0);
             if columns != 0 {
                 for feature in row {
                     if feature.index == 0 {
@@ -265,9 +279,9 @@ impl Model {
                 let score = values.first_mut().ok_or_else(|| Error::index(0, length))?;
                 *score -= rho;
             }
-            result.push(values);
+            use_row(&values)?;
         }
-        Ok(result)
+        Ok(())
     }
 
     /// Return one label or target per row from a model made by `train`.
@@ -314,54 +328,51 @@ impl Model {
         &self,
         rows: impl ExactSizeIterator<Item = &'a [Feature]>,
     ) -> Result<Vec<f64>, Error> {
-        self.predict_scores(&self.scores(rows)?)
+        let kind = self.parameter.solver_type;
+        if self.labels.is_none() && !kind.is_regression() && kind != SolverType::OneclassSvm {
+            return Err(Error::MissingLabels);
+        }
+        let mut predictions = Vec::with_capacity(rows.len());
+        self.each_row_of_scores(rows, |values| {
+            predictions.push(self.prediction(values)?);
+            Ok(())
+        })?;
+        Ok(predictions)
     }
 
     /// Return the prediction for each row of scores from `decision_values`.
+    pub(crate) fn predict_scores(&self, scores: &[Vec<f64>]) -> Result<Vec<f64>, Error> {
+        scores.iter().map(|row| self.prediction(row)).collect()
+    }
+
+    /// Return the prediction for the scores of one row.
     #[expect(
         clippy::bool_to_int_with_if,
         reason = "The C branch also selects class 1 for NaN"
     )]
-    pub(crate) fn predict_scores(&self, scores: &[Vec<f64>]) -> Result<Vec<f64>, Error> {
+    fn prediction(&self, values: &[f64]) -> Result<f64, Error> {
+        let mut best_score = first_score(values)?;
         if self.parameter.solver_type.is_regression() {
-            return column_zero(scores);
+            return Ok(best_score);
         }
         if self.parameter.solver_type == SolverType::OneclassSvm {
-            let mut predictions = Vec::with_capacity(scores.len());
-            for values in scores {
-                let score = first_score(values)?;
-                predictions.push(if score > 0.0 { 1.0 } else { -1.0 });
-            }
-            return Ok(predictions);
+            return Ok(if best_score > 0.0 { 1.0 } else { -1.0 });
         }
         let labels = self.labels.as_ref().ok_or(Error::MissingLabels)?;
-        let mut predictions = Vec::with_capacity(scores.len());
-        for values in scores {
-            let class = if self.nr_class == 2 {
-                let score = first_score(values)?;
-                if score > 0.0 { 0 } else { 1 }
-            } else {
-                let mut best = 0usize;
-                let mut best_score = first_score(values)?;
-                for class in 1..self.nr_class {
-                    let score = values
-                        .get(class)
-                        .copied()
-                        .ok_or_else(|| Error::index(class, values.len()))?;
-                    if score > best_score {
-                        best = class;
-                        best_score = score;
-                    }
+        let class = if self.nr_class == 2 {
+            if best_score > 0.0 { 0 } else { 1 }
+        } else {
+            let mut best = 0usize;
+            for class in 1..self.nr_class {
+                let score = *at(values, class)?;
+                if score > best_score {
+                    best = class;
+                    best_score = score;
                 }
-                best
-            };
-            let label = labels
-                .get(class)
-                .copied()
-                .ok_or_else(|| Error::index(class, labels.len()))?;
-            predictions.push(f64::from(label));
-        }
-        Ok(predictions)
+            }
+            best
+        };
+        at(labels, class).map(|&label| f64::from(label))
     }
 
     /// Return one probability per class for each input row.
@@ -513,14 +524,6 @@ fn first_score(values: &[f64]) -> Result<f64, Error> {
         .first()
         .copied()
         .ok_or_else(|| Error::index(0, values.len()))
-}
-
-fn column_zero(scores: &[Vec<f64>]) -> Result<Vec<f64>, Error> {
-    let mut predictions = Vec::with_capacity(scores.len());
-    for values in scores {
-        predictions.push(first_score(values)?);
-    }
-    Ok(predictions)
 }
 
 #[cfg(kani)]

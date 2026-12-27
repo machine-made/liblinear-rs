@@ -61,7 +61,8 @@ because a rule by name would also hide mutants that a test can catch.
 | `sort`: the branch for `a < b` | Rust asks only if one number comes before the other |
 | `at_bound` always true | The gradient test beside it already needs a value on its bound |
 | `sum += size` to `-=`, and the start weights in the parameter search | The code squares the sum, and it replaces the start weights |
-| A strict limit such as `< 1e-12` to `<= 1e-12`, or `&&` to `\|\|` for two limits that fail together | Needs a rounded sum with exactly this value. For the solvers, 40,000 to 400,000 random data sets had none. For `fit_curve` and `search_c` we did not search |
+| `&&` to `\|\|` for the two limits in `pcg` | If only one limit holds, the next test stops the loop too |
+| A strict limit such as `< 1e-12` to `<= 1e-12` | Needs a rounded sum with exactly this value. For the solvers, 40,000 to 400,000 random data sets had none. For `fit_curve` and `search_c` we did not search |
 
 ## Logs
 

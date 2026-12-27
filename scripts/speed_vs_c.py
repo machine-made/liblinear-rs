@@ -127,11 +127,11 @@ def prepare(cache: Path) -> tuple[dict, list[tuple[dict, Path]], Path]:
     return manifest, cases, binary
 
 
-def measure(binary: Path, case: Path, rss_path: Path) -> dict:
+def measure(binary: Path, case: Path, rss_path: Path, *options: str) -> dict:
     # GNU time records this child's RSS. RUSAGE_CHILDREN instead retains the
     # largest earlier child, which would contaminate later measurements.
     output = subprocess.run(
-        ["/usr/bin/time", "-f", "%M", "-o", str(rss_path), str(binary), str(case)],
+        ["/usr/bin/time", "-f", "%M", "-o", str(rss_path), str(binary), str(case), *options],
         check=True, capture_output=True, text=True, timeout=parity.RUN_LIMIT_SECONDS,
     )
     result = json.loads(output.stdout)
@@ -146,14 +146,15 @@ def measure(binary: Path, case: Path, rss_path: Path) -> dict:
     return result
 
 
-def interleave(left: Path, right: Path, case: Path, cache: Path) -> tuple[list, list]:
+def interleave(case: Path, cache: Path, *programs: tuple) -> list[list]:
+    """Run each program, a path and its options, in turn."""
     rss_path = cache / "_speed_build/rss.txt"
-    measure(left, case, rss_path)
-    measure(right, case, rss_path)
-    samples = ([], [])
+    for binary, *options in programs:
+        measure(binary, case, rss_path, *options)
+    samples: list[list] = [[] for _ in programs]
     for _ in range(REPEATS):
-        for index, binary in enumerate((left, right)):
-            samples[index].append(measure(binary, case, rss_path))
+        for index, (binary, *options) in enumerate(programs):
+            samples[index].append(measure(binary, case, rss_path, *options))
     expected = samples[0][0]
     for side in samples:
         for sample in side:
@@ -215,7 +216,7 @@ def main() -> None:
         # The larger sparse case makes the train clock less sensitive to its
         # resolution. Both sides still execute the same fresh process.
         case = next(path for pair, path in cases if pair["dataset"] == "rcv1_train.binary" and pair["solver"] == 5)
-        left, right = interleave(c_binary, c_binary, case, cache)
+        left, right = interleave(case, cache, (c_binary,), (c_binary,))
         ratio = statistics.median(s["train_seconds"] for s in right) / statistics.median(s["train_seconds"] for s in left)
         result = {"ratio": ratio, "range": [0.97, 1.03], "pass": 0.97 <= ratio <= 1.03,
                   "binary_sha256": parity.sha256_file(c_binary), "left": summary(left), "right": summary(right)}
@@ -248,30 +249,35 @@ def main() -> None:
             raise SystemExit("Rerun provenance differs from the baseline; preserve both runs separately")
     pairs = []
     for pair, case in cases:
-        c_samples, rust_samples = interleave(c_binary, rust_binary, case, cache)
-        c, rust = summary(c_samples), summary(rust_samples)
+        c, rust, scored = map(summary, interleave(
+            case, cache, (c_binary,), (rust_binary,), (rust_binary, "--with-scores")))
         ratios = {field: rust[field]["median"] / c[field]["median"]
                   for field in ("train_seconds", "predict_seconds", "peak_rss_kib")}
-        pairs.append({**pair, "c": c, "rust": rust, "ratios": ratios,
+        # The same build with the plain call: train, which also scores the training rows.
+        ratios["train_with_scores_seconds"] = scored["train_seconds"]["median"] / c["train_seconds"]["median"]
+        pairs.append({**pair, "c": c, "rust": rust, "rust_with_scores": scored, "ratios": ratios,
                       "follow_up": ratios["train_seconds"] > 2 or ratios["peak_rss_kib"] > 1.5})
         print(f"{pair['dataset']} s{pair['solver']}: train {ratios['train_seconds']:.6g} "
+              f"with scores {ratios['train_with_scores_seconds']:.6g} "
               f"predict {ratios['predict_seconds']:.6g} RSS {ratios['peak_rss_kib']:.6g}", flush=True)
     run = {"utc": datetime.now(timezone.utc).isoformat(), "commit": provenance["commit"], "pairs": pairs}
     if previous is None:
-        report = {"schema_version": 1, "provenance": provenance,
+        report = {"schema_version": 2, "provenance": provenance,
                   "method": {"repeats": REPEATS, "warmups_per_binary_per_pair": 1,
-                             "order": "C then Rust, interleaved", "nice": os.getpriority(os.PRIO_PROCESS, 0),
+                             "order": "C, Rust, Rust with scores, interleaved", "nice": os.getpriority(os.PRIO_PROCESS, 0),
                              "threads_per_process": 1, "c_flags": ["-std=c++11", "-O2"], "rust_profile": "release",
                              "clock": "in-process monotonic wall clock, calls only",
                              "spread": "min and max of 10 samples", "rss": "median process peak RSS, GNU time %M, KiB",
-                             "train_note": "Rust train also validates inputs and scores training rows; C train does not",
+                             "train_note": "rust times train_without_scores, which validates inputs and trains. rust_with_scores times "
+                                           "train, which also scores the training rows; C train does not. Up to schema version 1, "
+                                           "rust held the times of train",
                              "predict_note": "Rust predict includes result allocation; C loops over predict with a preallocated result vector",
                              "rss_note": "Whole process, including case reader and model; not solver workspace alone"},
                   "self_test": json.loads(self_test_path.read_text()), "baseline": run}
     else:
         changes = []
         for before, after in zip(previous["baseline"]["pairs"], pairs, strict=True):
-            for field in ("train_seconds", "predict_seconds"):
+            for field in ("train_seconds", "train_with_scores_seconds", "predict_seconds"):
                 change = abs(after["ratios"][field] / before["ratios"][field] - 1)
                 changes.append({"dataset": after["dataset"], "solver": after["solver"],
                                 "metric": field, "relative_change": change, "within_10_percent": change <= 0.1})

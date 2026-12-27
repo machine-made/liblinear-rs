@@ -38,14 +38,14 @@ SHA-256 of each file. Run it again with:
 
 ```sh
 bash scripts/freeze_models.sh --check
-cargo nextest run --locked --test model_io
+cargo nextest run --locked --test model_io --test small_cases
 ```
 
 `reference/small` holds 35 more data sets of 1 to 52 rows, one solver each. They
 have equal rows, empty rows and whole numbers, so that a value lies exactly on a
-limit of the solver. Three of them start from given weights. `tests/small_cases.rs` requires
-the bytes of the C model files in `reference/small_models`. The same script
-makes and checks these files.
+limit of the solver. Three of them start from given weights.
+`tests/small_cases.rs` requires the bytes of the C model files in
+`reference/small_models`. The commands above check these files too.
 
 `scripts/compare_commands.py` runs the commands of both builds on random data
 and options and requires equal bytes on standard output and in the files. With seeds 20261222 and 7, all 800 runs
