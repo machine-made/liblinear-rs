@@ -1,8 +1,8 @@
 # LIBLINEAR port contract
 
 This contract uses LIBLINEAR 2.50 and the saved reference results. The Rust
-crate has types, a case reader, and training and prediction for solvers
-0 through 7, 11 through 13, and 21. All 12 solver numbers are supported.
+crate has training and prediction for solvers 0 through 7, 11 through 13, and
+21, and the other calls of the C interface. All 12 solver numbers are supported.
 
 ## Common call and inputs
 
@@ -120,6 +120,111 @@ An empty feature list in a row is allowed when the declared feature count
 is positive. A one-row problem is valid and returns one row of decision
 values and one prediction. Its weights must match the saved one-row case;
 no new numeric shortcut is specified here.
+
+## The C interface
+
+Each function of `linear.h` and its Rust call. "Compared" names the saved C
+result in `reference/interface` that a test compares.
+
+| C | Rust | Compared |
+| --- | --- | --- |
+| `train` | `train` | Weights and scores by bits (the solver sections below) |
+| `cross_validation` | `cross_validation` | Targets by bits, 2 folds, 5 folds and one row per fold |
+| `find_parameters` | `find_parameters` | C, p and score by bits; the printed steps by bytes |
+| `predict_values`, `predict` | `Model::decision_values`, `Model::predict` | By bits |
+| `predict_probability` | `Model::predict_probability` | By bits |
+| `save_model`, `load_model` | `Model::save`, `Model::load`, `Model::to_text`, `Model::from_text` | File bytes |
+| `get_nr_feature`, `get_nr_class`, `get_labels` | Fields `nr_feature`, `nr_class`, `labels` | Through the model file |
+| `get_decfun_coef`, `get_decfun_bias` | `Model::coefficient`, `Model::intercept` | By bits; `None` where C returns 0 for a missing entry |
+| `get_decfun_rho` | Field `rho` | By bits |
+| `check_parameter` | `train` returns the error | Messages in the table above |
+| `check_probability_model`, `check_regression_model` | `SolverType::has_probability`, `SolverType::is_regression` | Through the calls that use them |
+| `check_oneclass_model` | `parameter.solver_type == SolverType::OneclassSvm` | Not needed |
+| `free_model_content`, `free_and_destroy_model`, `destroy_param` | Left out: Rust frees owned values | Not needed |
+| `set_print_string_function` | Left out: the library does not print | Not needed |
+| Commands `train`, `predict` | `liblinear-train`, `liblinear-predict` | Model file, prediction file and result lines by bytes, 18 command lines |
+
+`cross_validation` and `find_parameters` start the random stream at seed 1 in
+each call, as a new C process does. In cross-validation, one stream serves the
+row order and then all fits. `find_parameters` returns all steps, so a caller
+can draw the search.
+
+`cross_validation_with_threads` and `find_parameters_with_threads` share
+independent fits between threads and return the same bits as with one thread.
+Solvers 0, 2 and 11 draw no random numbers, so each fold is independent. For
+solver 11 each value of p is independent. One thread makes each
+sum over rows, in row order. The other solvers draw from one stream across the folds,
+so their cross-validation stays on one thread. Tests compare 1, 2, 3 and 32
+threads for the search, and 1 and 4 threads for cross-validation.
+
+### Row weights
+
+`train_with_row_weights` and `cross_validation_with_row_weights` are not in
+LIBLINEAR 2.50. They take one weight without unit for each row, in row order.
+
+| Rule | Meaning |
+| --- | --- |
+| Cost of a row | The weight times C times the class weight. In one-against-rest training the class weight applies as in `train`: only to the rows of the class itself |
+| Weight 0 | The row is left out before classes are grouped. A class with no other row is not in the model |
+| All weights 1 | The same bits as `train` and `cross_validation` |
+| Stop limits | As in C, from the count of rows with a weight above 0, not from the sum of the weights |
+| Scores and predictions | For all rows, also those with weight 0 |
+| Folds | The row order is the same as without weights. The weights do not change how a caller scores the result |
+| Errors | Another count than the rows; a negative or nonfinite weight; no weight above 0, also in one fold; a cost of 0 or infinity; solver 21 |
+
+Comments in `linear.cpp` name the change for this: "To support weights for
+instances, use GETI(i) (i)". `scripts/check_row_weights.py` makes that change
+in a temporary copy of the source and compares the results by bytes. The copy
+is our own work, so this is a weaker proof than the comparison with the
+unchanged source. Three tests do not need the copy: weights of 1, weights that
+act as class weights, and rows with weight 0 that are removed by hand.
+
+`find_parameters` takes no row weights.
+
+### Probabilities for all classifiers
+
+`calibrate` is not in LIBLINEAR 2.50. It works with solvers 0 to 7.
+
+| Step | Meaning |
+| --- | --- |
+| Folds | The rows of each class are shuffled and dealt to the folds in turn, so each training part has every class. A class needs two rows |
+| Scores | Each fold gets decision values from a model without its rows. Each fit starts the random stream at seed 1, as `train` does |
+| Curve | `1 / (1 + exp(slope * score + offset))`, one per score column. The fit is `sigmoid_train` of LIBSVM. 207 saved fits have the same bits as in C (`tests/fixtures/sigmoid_table.json`) |
+| Two classes | One curve gives the first label, and 1 minus it the second. Solver 4 has two curves |
+| More classes | The curves of the classes divided by their sum |
+| Start weights | Each fold trains its classes in the order of the whole data, so `init_sol` starts the same classes as in `train` |
+| Scores so large that the fit overflows | Error. LIBSVM returns slope 0 |
+| Class weights | They change the training and not the curve fit, so the values follow the class counts in the data |
+
+`cross_validation` passes `init_sol` to each fold unchanged, as C does. There a
+fold can have its classes in another order than the start weights. That changes
+the start of the fit only.
+
+No C result exists for the whole call. A test draws labels from known
+probabilities and requires a mean distance below 0.05 for two and three
+classes. The limits for three classes are 0.08 for solver 4 and 0.15 for
+solver 3. The one-against-rest scores of solver 3 can be almost equal for all
+rows of a class that lies between others, so they hold little to fit.
+
+### Differences from C, on purpose
+
+| Input or output | C | Rust |
+| --- | --- | --- |
+| Data value: text after the last pair, hexadecimal, infinite or NaN | Accepted or ignored | Error with the line number |
+| Data value so small that `strtod` reports a range error | Error | Read as the nearest number |
+| Data file with no row or no feature | Undefined, or a model without use | Error |
+| Model file: repeated or missing key, extra text, sizes that do not agree | Undefined or ignored | Error |
+| Model file: training options | Not set | C defaults of the solver |
+| `cross_validation` with fewer than 2 folds or rows | Undefined | Error |
+| Training that ends with a model weight that is infinite or NaN, as solver 7 with `-c 1e-322` | A model with these weights | Error, also in cross-validation and in the search |
+| `find_parameters`: features so large that the first C is 0 | Trains with C = 0 | Error |
+| `find_parameters`: solver 11, `start_p` given, all targets zero | Undefined cast | Starts at the last of the 20 steps |
+| `find_parameters`: another solver | No result | Error |
+| Commands: option value that is not a number | Read as 0 | Error |
+| Commands: solver progress during `train` | Printed without `-q` | Not printed |
+| Commands: text of warnings and errors | Its own | Other words, on standard error. The search prints "maximum C reached" with its steps on standard output, as C does |
+| `predict_probability`: not two classes, all probabilities too small for a number | NaN in the row | The limit of the ratios, which adds up to 1. An error if all scores are minus infinity |
+| `predict` without data rows | Prints `-nan%` | Error |
 
 ## Bounds errors
 
@@ -786,4 +891,4 @@ No speed claim is made.
 
 ## Hand-run checks
 
-Run the heavy checks by hand. Fuzzing feeds bytes to the case reader, to training and to prediction. Proofs check the weight index bounds, the random stream indices and one feature index rule. Miri runs the determinism test and the random and BLAS tests. Mutation checks that the tests reject a changed solver. These checks do not run on every change.
+Run the heavy checks by hand. Fuzzing feeds bytes to the case reader, the LIBSVM reader and the model file reader, to training and to prediction. Proofs check the weight index bounds, the random stream indices and one feature index rule. Miri runs the determinism test and the random and BLAS tests. Mutation checks that the tests reject a changed solver. These checks do not run on every change.

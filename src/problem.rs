@@ -121,6 +121,70 @@ pub struct Problem {
     pub rows: Vec<Vec<Feature>>,
 }
 
+impl Problem {
+    /// Make a problem from labels and rows without a bias feature.
+    ///
+    /// The feature count is the largest index in the rows.
+    /// A nonnegative `bias` adds the bias feature at the end of each row.
+    /// The parameter field gets the C defaults for solver 1.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the label and row counts differ, the bias is not
+    /// finite, or no row has a feature.
+    ///
+    /// ```
+    /// use liblinear::{Feature, Problem};
+    /// let rows = vec![vec![Feature { index: 2, value: 0.5 }], vec![]];
+    /// let problem = Problem::new(vec![1.0, -1.0], rows, 1.0)?;
+    /// assert_eq!(problem.nr_feature, 2);
+    /// assert_eq!(problem.rows[1], [Feature { index: 3, value: 1.0 }]);
+    /// # Ok::<(), liblinear::Error>(())
+    /// ```
+    pub fn new(labels: Vec<f64>, rows: Vec<Vec<Feature>>, bias: f64) -> Result<Self, Error> {
+        let nr_feature = rows
+            .iter()
+            .flatten()
+            .map(|feature| feature.index)
+            .max()
+            .unwrap_or(0);
+        if nr_feature == 0 {
+            return Err(Error::input(0, "Add at least one feature to the rows."));
+        }
+        Self::with_width(labels, rows, nr_feature, bias)
+    }
+
+    pub(crate) fn with_width(
+        labels: Vec<f64>,
+        mut rows: Vec<Vec<Feature>>,
+        nr_feature: usize,
+        bias: f64,
+    ) -> Result<Self, Error> {
+        if labels.len() != rows.len() {
+            return Err(Error::input(0, "Set one label for each data row."));
+        }
+        if !bias.is_finite() {
+            return Err(Error::input(0, "Set the bias to a finite number."));
+        }
+        if bias >= 0.0 {
+            let index = nr_feature.checked_add(1).ok_or_else(Error::overflow)?;
+            for row in &mut rows {
+                row.reserve_exact(1);
+                row.push(Feature { index, value: bias });
+            }
+        }
+        let solver = SolverType::L2rL2lossSvcDual;
+        Ok(Self {
+            solvers: vec![solver],
+            parameter: Parameter::new(solver),
+            nr_feature,
+            bias,
+            labels,
+            rows,
+        })
+    }
+}
+
 /// Read the case format in `reference/README.md`.
 ///
 /// # Errors
@@ -247,7 +311,7 @@ fn parse_problem(text: &str) -> Result<Problem, Error> {
     })
 }
 
-fn next_line(offset: usize) -> Result<usize, Error> {
+pub(crate) fn next_line(offset: usize) -> Result<usize, Error> {
     offset
         .checked_add(1)
         .ok_or_else(|| Error::input(0, "The line number overflowed. Use a shorter file."))
@@ -268,12 +332,12 @@ fn single<'a>(header: &'a Header<'a>, key: &str) -> Result<(usize, &'a str), Err
     }
 }
 
-fn number<T: FromStr>(text: &str, line: usize) -> Result<T, Error> {
+pub(crate) fn number<T: FromStr>(text: &str, line: usize) -> Result<T, Error> {
     text.parse()
         .map_err(|_| Error::input(line, "Replace the value with a valid number."))
 }
 
-fn finite(text: &str, line: usize) -> Result<f64, Error> {
+pub(crate) fn finite(text: &str, line: usize) -> Result<f64, Error> {
     let value: f64 = number(text, line)?;
     if !value.is_finite() {
         return Err(Error::input(line, "Use a finite number."));

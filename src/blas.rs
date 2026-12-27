@@ -5,7 +5,7 @@
 ///
 /// # Errors
 /// Returns an error when the vector lengths differ.
-pub fn daxpy(a: f64, x: &[f64], y: &mut [f64]) -> Result<(), crate::Error> {
+pub(crate) fn daxpy(a: f64, x: &[f64], y: &mut [f64]) -> Result<(), crate::Error> {
     if x.len() != y.len() {
         return Err(crate::Error::Length {
             left: x.len(),
@@ -34,7 +34,7 @@ pub fn daxpy(a: f64, x: &[f64], y: &mut [f64]) -> Result<(), crate::Error> {
 ///
 /// # Errors
 /// Returns an error when the vector lengths differ.
-pub fn ddot(x: &[f64], y: &[f64]) -> Result<f64, crate::Error> {
+pub(crate) fn ddot(x: &[f64], y: &[f64]) -> Result<f64, crate::Error> {
     if x.len() != y.len() {
         return Err(crate::Error::Length {
             left: x.len(),
@@ -66,7 +66,7 @@ pub fn ddot(x: &[f64], y: &[f64]) -> Result<f64, crate::Error> {
 
 /// Return the scaled norm. The C loop visits the last entry first.
 #[must_use]
-pub fn dnrm2(x: &[f64]) -> f64 {
+pub(crate) fn dnrm2(x: &[f64]) -> f64 {
     if x.is_empty() {
         return 0.0;
     }
@@ -92,8 +92,8 @@ pub fn dnrm2(x: &[f64]) -> f64 {
 }
 
 /// Scale each entry with the C groups of five.
-#[allow(clippy::assign_op_pattern)] // Keep the C operand order.
-pub fn dscal(a: f64, x: &mut [f64]) {
+#[expect(clippy::assign_op_pattern, reason = "Keep the C operand order")]
+pub(crate) fn dscal(a: f64, x: &mut [f64]) {
     let (groups, tail) = x.as_chunks_mut::<5>();
     for group in groups {
         group[0] = a * group[0];

@@ -15,56 +15,46 @@ env:
   CARGO_BUILD_JOBS: 2
 
 jobs:
-  rust:
-    runs-on: ubuntu-latest
+  check:
+    # The saved C results come from g++ 13.3.0 and glibc 2.39, the versions of
+    # Ubuntu 24.04. Other machines can give other bits: on GitHub's Ubuntu 26.04
+    # machines, plain g++ 15 already uses FMA instructions.
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
-      - run: cargo install --locked cargo-nextest cargo-deny
-      - run: python3 -I scripts/test_real_data_scripts.py
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
-      - run: cargo nextest run --locked --all-features
-      - run: cargo test --locked --doc --all-features
-      - run: cargo nextest run --locked --no-default-features
-      - run: cargo deny check
-      - run: cargo doc --locked --no-deps --all-features
-        env:
-          RUSTDOCFLAGS: -D warnings
-
-  semver:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
+          # cargo-semver-checks reads the older version from the history.
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
         with:
           toolchain: stable
-      - run: cargo install --locked cargo-semver-checks
-      - name: Compare against the repository base
-        env:
-          PR_BASELINE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BASELINE: ${{ github.event.before }}
+          components: rustfmt, clippy
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: cargo install --locked cargo-nextest cargo-deny cargo-semver-checks
+      - name: Show what the C results depend on
         run: |
-          baseline="${PR_BASELINE:-${PUSH_BASELINE:-origin/main}}"
-          # The version stays 0.0.1, and cargo-semver-checks then runs no check.
-          # --release-type minor makes it run every check for a breaking change.
-          cargo semver-checks --baseline-rev "$baseline" --release-type minor
+          g++ --version
+          g++ -O2 -Q --help=target | grep -E '^ +-m(arch=|fma ) '
+          ldd --version
+          lscpu | grep 'Model name'
+      - name: Run the local gate
+        env:
+          # A pull request compares with its base, a push with the commit before.
+          SEMVER_BASELINE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
+        run: mise run check
 
+  # The job reads the version from Cargo.toml.
+  # `cargo +VERSION` is needed: rust-toolchain.toml wins over the default that the action sets.
   msrv:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-        with:
-          toolchain: 1.99.1
-      - run: cargo test --locked --all-features
+      - name: Test on the minimum Rust version
+        run: |
+          version="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          rustup toolchain install "$version" --profile minimal
+          cargo "+$version" --version
+          cargo "+$version" test --locked --all-features

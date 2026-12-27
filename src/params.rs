@@ -104,6 +104,76 @@ pub enum SolverType {
     OneclassSvm = 21,
 }
 
+// Every solver with its name in a LIBLINEAR model file.
+const NAMES: [(SolverType, &str); 12] = [
+    (SolverType::L2rLr, "L2R_LR"),
+    (SolverType::L2rL2lossSvcDual, "L2R_L2LOSS_SVC_DUAL"),
+    (SolverType::L2rL2lossSvc, "L2R_L2LOSS_SVC"),
+    (SolverType::L2rL1lossSvcDual, "L2R_L1LOSS_SVC_DUAL"),
+    (SolverType::McsvmCs, "MCSVM_CS"),
+    (SolverType::L1rL2lossSvc, "L1R_L2LOSS_SVC"),
+    (SolverType::L1rLr, "L1R_LR"),
+    (SolverType::L2rLrDual, "L2R_LR_DUAL"),
+    (SolverType::L2rL2lossSvr, "L2R_L2LOSS_SVR"),
+    (SolverType::L2rL2lossSvrDual, "L2R_L2LOSS_SVR_DUAL"),
+    (SolverType::L2rL1lossSvrDual, "L2R_L1LOSS_SVR_DUAL"),
+    (SolverType::OneclassSvm, "ONECLASS_SVM"),
+];
+
+impl SolverType {
+    /// Return the solver name that LIBLINEAR uses in model files.
+    ///
+    /// ```
+    /// assert_eq!(liblinear::SolverType::L2rLr.name(), "L2R_LR");
+    /// ```
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        NAMES
+            .iter()
+            .find(|(solver, _)| *solver == self)
+            .map_or("", |(_, name)| name)
+    }
+
+    /// Find a solver by its LIBLINEAR name.
+    ///
+    /// ```
+    /// use liblinear::SolverType;
+    /// assert_eq!(SolverType::from_name("MCSVM_CS"), Some(SolverType::McsvmCs));
+    /// assert_eq!(SolverType::from_name("other"), None);
+    /// ```
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        NAMES
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(solver, _)| *solver)
+    }
+
+    /// Tell if the solver fits a numeric target.
+    ///
+    /// ```
+    /// assert!(liblinear::SolverType::L2rL2lossSvr.is_regression());
+    /// ```
+    #[must_use]
+    pub fn is_regression(self) -> bool {
+        matches!(
+            self,
+            Self::L2rL2lossSvr | Self::L2rL2lossSvrDual | Self::L2rL1lossSvrDual
+        )
+    }
+
+    /// Tell if a model of this solver gives class probabilities.
+    ///
+    /// ```
+    /// assert!(liblinear::SolverType::L2rLr.has_probability());
+    /// assert!(!liblinear::SolverType::L2rL2lossSvc.has_probability());
+    /// ```
+    #[must_use]
+    pub fn has_probability(self) -> bool {
+        matches!(self, Self::L2rLr | Self::L1rLr | Self::L2rLrDual)
+    }
+}
+
 impl TryFrom<i32> for SolverType {
     type Error = Error;
 
@@ -217,4 +287,47 @@ pub struct Parameter {
     /// assert!(!parameter.w_recalc);
     /// ```
     pub w_recalc: bool,
+}
+
+impl Parameter {
+    /// Return the default options of the C `train` command for one solver.
+    ///
+    /// C is 1, p is 0.1 and nu is 0.5. The stop limit depends on the solver.
+    ///
+    /// ```
+    /// use liblinear::{Parameter, SolverType};
+    /// let parameter = Parameter {
+    ///     c: 4.0,
+    ///     ..Parameter::new(SolverType::L2rLr)
+    /// };
+    /// assert_eq!(parameter.eps, 0.01);
+    /// ```
+    #[must_use]
+    pub fn new(solver_type: SolverType) -> Self {
+        let eps = match solver_type {
+            SolverType::L2rL2lossSvr => 0.0001,
+            SolverType::L2rLr
+            | SolverType::L2rL2lossSvc
+            | SolverType::L1rL2lossSvc
+            | SolverType::L1rLr
+            | SolverType::OneclassSvm => 0.01,
+            SolverType::L2rL2lossSvcDual
+            | SolverType::L2rL1lossSvcDual
+            | SolverType::McsvmCs
+            | SolverType::L2rLrDual
+            | SolverType::L2rL2lossSvrDual
+            | SolverType::L2rL1lossSvrDual => 0.1,
+        };
+        Self {
+            solver_type,
+            eps,
+            c: 1.0,
+            class_weights: Vec::new(),
+            p: 0.1,
+            nu: 0.5,
+            init_sol: None,
+            regularize_bias: true,
+            w_recalc: false,
+        }
+    }
 }

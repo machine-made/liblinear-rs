@@ -102,13 +102,13 @@ fn sparse_product(x: &[Feature], y: &[Feature]) -> Result<f64, Error> {
     Ok(value)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::manual_midpoint
+    clippy::manual_midpoint,
+    reason = "Keep the source loop, bounded nu*l conversion and rho sum order"
 )]
-// Keep the source loop, bounded nu*l conversion and rho sum order.
 pub(crate) fn solve(
     rows: &[&[Feature]],
     parameter: &Parameter,

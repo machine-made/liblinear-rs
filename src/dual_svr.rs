@@ -8,15 +8,30 @@
 
 use crate::{
     Error, Feature, Parameter, SolverType,
-    l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at},
+    l2r_l2_svc::{
+        at, at_mut, load_early, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at,
+    },
 };
 
-#[allow(clippy::too_many_lines)] // Keep the source loop in one place.
+/// What one step reads and writes for a row. The values move with the row in
+/// each shuffle, as in `dual_l1l2_svc`.
+struct State<'a> {
+    row: &'a [Feature],
+    y: f64,
+    /// The squared norm of the row.
+    qd: f64,
+    beta: f64,
+    /// The row number before the shuffles.
+    number: usize,
+}
+
+#[expect(clippy::too_many_lines, reason = "Keep the source loop in one place")]
 pub(crate) fn solve(
     rows: &[&[Feature]],
     y: &[f64],
     parameter: &Parameter,
     w: &mut [f64],
+    row_costs: Option<&[f64]>,
     random: &mut dyn FnMut() -> u32,
     mutated: bool,
 ) -> Result<usize, Error> {
@@ -27,24 +42,34 @@ pub(crate) fn solve(
     } else {
         parameter.p
     };
-    let mut lambda = 0.5 / parameter.c;
-    let mut upper_bound = f64::INFINITY;
-    if parameter.solver_type == SolverType::L2rL1lossSvrDual {
-        lambda = 0.0;
-        upper_bound = parameter.c;
-    }
-    let mut beta = vec![0.0; l];
-    let mut qd = vec![0.0; l];
-    let mut index: Vec<_> = (0..l).collect();
-    w.fill(0.0);
-    for (i, row) in rows.iter().enumerate() {
-        let qd_i = at_mut(&mut qd, i)?;
-        for feature in *row {
-            *qd_i += feature.value * feature.value;
+    let limits = |cost: f64| {
+        if parameter.solver_type == SolverType::L2rL1lossSvrDual {
+            (0.0, cost)
+        } else {
+            (0.5 / cost, f64::INFINITY)
         }
-        let beta_i = *at(&beta, i)?;
-        sparse_axpy(beta_i, row, w);
-    }
+    };
+    let shared = limits(parameter.c);
+    // Each beta starts at 0, so w does too.
+    w.fill(0.0);
+    let mut states: Vec<_> = rows
+        .iter()
+        .zip(y)
+        .enumerate()
+        .map(|(number, (row, &y))| {
+            let mut qd = 0.0;
+            for feature in *row {
+                qd += feature.value * feature.value;
+            }
+            State {
+                row,
+                y,
+                qd,
+                beta: 0.0,
+                number,
+            }
+        })
+        .collect();
     let mut active_size = l;
     let mut gmax_old = f64::INFINITY;
     let mut gnorm1_init = -1.0;
@@ -52,16 +77,21 @@ pub(crate) fn solve(
     while iter < 300 {
         let mut gmax_new = 0.0;
         let mut gnorm1_new = 0.0;
-        shuffle_prefix(&mut index, active_size, random)?;
+        shuffle_prefix(&mut states, active_size, random)?;
         let mut s = 0;
         while s < active_size {
-            let i = *at(&index, s)?;
-            let yi = *at(y, i)?;
-            let row = *at(rows, i)?;
-            let beta_i = *at(&beta, i)?;
-            let mut g = -yi + lambda * beta_i;
-            let h = *at(&qd, i)? + lambda;
-            g += sparse_dot(w, row);
+            if let [_, next, ..] = states.get(s..active_size).unwrap_or_default() {
+                load_early(next.row);
+            }
+            let state = at_mut(&mut states, s)?;
+            let beta_i = state.beta;
+            let (lambda, upper_bound) = match row_costs {
+                Some(costs) => limits(*at(costs, state.number)?),
+                None => shared,
+            };
+            let mut g = -state.y + lambda * beta_i;
+            let h = state.qd + lambda;
+            g += sparse_dot(w, state.row);
             let gp = g + p;
             let gn = g - p;
             let mut violation = 0.0;
@@ -72,7 +102,7 @@ pub(crate) fn solve(
                     violation = gn;
                 } else if gp > gmax_old && gn < -gmax_old {
                     active_size = active_size.checked_sub(1).ok_or_else(Error::overflow)?;
-                    swap_at(&mut index, s, active_size)?;
+                    swap_at(&mut states, s, active_size)?;
                     continue;
                 }
             } else if beta_i >= upper_bound {
@@ -80,7 +110,7 @@ pub(crate) fn solve(
                     violation = gp;
                 } else if gp < -gmax_old {
                     active_size = active_size.checked_sub(1).ok_or_else(Error::overflow)?;
-                    swap_at(&mut index, s, active_size)?;
+                    swap_at(&mut states, s, active_size)?;
                     continue;
                 }
             } else if beta_i <= -upper_bound {
@@ -88,7 +118,7 @@ pub(crate) fn solve(
                     violation = -gn;
                 } else if gn > gmax_old {
                     active_size = active_size.checked_sub(1).ok_or_else(Error::overflow)?;
-                    swap_at(&mut index, s, active_size)?;
+                    swap_at(&mut states, s, active_size)?;
                     continue;
                 }
             } else if beta_i > 0.0 {
@@ -114,21 +144,20 @@ pub(crate) fn solve(
                 s = s.checked_add(1).ok_or_else(Error::overflow)?;
                 continue;
             }
-            let beta_old = beta_i;
             let next = beta_i + d;
             let lower = if next > -upper_bound {
                 next
             } else {
                 -upper_bound
             };
-            *at_mut(&mut beta, i)? = if lower < upper_bound {
+            state.beta = if lower < upper_bound {
                 lower
             } else {
                 upper_bound
             };
-            d = *at(&beta, i)? - beta_old;
+            d = state.beta - beta_i;
             if d != 0.0 {
-                sparse_axpy(d, row, w);
+                sparse_axpy(d, state.row, w);
             }
             s = s.checked_add(1).ok_or_else(Error::overflow)?;
         }

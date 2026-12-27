@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Squared hinge loss from `l2r_erm_fun` and `l2r_l2_svc_fun`.
 
+use std::hint::black_box;
+
 use crate::{Error, Feature};
 
 pub(crate) fn same_len(left: usize, right: usize) -> Result<(), Error> {
@@ -36,20 +38,27 @@ pub(crate) fn swap_at<T>(values: &mut [T], i: usize, j: usize) -> Result<(), Err
     Ok(())
 }
 
-pub(crate) fn shuffle_prefix(
-    index: &mut [usize],
+/// Read the start of the next row early, so that the processor loads the row
+/// while it still works on this one.
+#[inline]
+pub(crate) fn load_early(row: &[Feature]) {
+    black_box(row.first().map(|feature| feature.index));
+}
+
+pub(crate) fn shuffle_prefix<T>(
+    values: &mut [T],
     size: usize,
     random: &mut dyn FnMut() -> u32,
 ) -> Result<(), Error> {
-    if size > index.len() {
-        return Err(Error::index(size.saturating_sub(1), index.len()));
+    if size > values.len() {
+        return Err(Error::index(size.saturating_sub(1), values.len()));
     }
     for i in 0..size {
         let rest = size.checked_sub(i).ok_or_else(Error::overflow)?;
         let rand = usize::try_from(random()).map_err(|_| Error::overflow())?;
         let offset = rand.checked_rem(rest).ok_or_else(Error::overflow)?;
         let j = i.checked_add(offset).ok_or_else(Error::overflow)?;
-        swap_at(index, i, j)?;
+        swap_at(values, i, j)?;
     }
     Ok(())
 }
@@ -151,15 +160,6 @@ impl<'a> Objective<'a> {
             }
         }
     }
-
-    // The parent C class has this full transpose call for other losses.
-    #[allow(dead_code)]
-    fn xtv(&self, v: &[f64], out: &mut [f64]) {
-        out.fill(0.0);
-        for (row, &coef) in self.rows.iter().zip(v) {
-            sparse_axpy(coef, row, out);
-        }
-    }
 }
 
 impl crate::tron::Objective for Objective<'_> {
@@ -253,7 +253,7 @@ impl crate::tron::Objective for Objective<'_> {
         }
     }
 
-    #[allow(clippy::assign_op_pattern)] // Keep the C operand order.
+    #[expect(clippy::assign_op_pattern, reason = "Keep the C operand order")]
     fn hv(&self, s: &[f64], hs: &mut [f64]) {
         hs.fill(0.0);
         let n = self.rows.len();
@@ -283,7 +283,7 @@ impl crate::tron::Objective for Objective<'_> {
         }
     }
 
-    #[allow(clippy::manual_midpoint)] // Keep the C sum and division order.
+    #[expect(clippy::manual_midpoint, reason = "Keep the C sum and division order")]
     fn linesearch_and_update(&mut self, w: &mut [f64], s: &[f64], f: &mut f64, g: &[f64]) -> f64 {
         let mut alpha = 1.0;
         let mut sts = 0.0;

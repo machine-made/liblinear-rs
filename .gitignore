@@ -1,3 +1,4 @@
 target/
 .jac
 /AGENTS.md
+__pycache__/

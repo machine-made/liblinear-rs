@@ -70,3 +70,14 @@ The self-test changes one byte of a result in a temporary copy and checks for
 exit 1. It then removes solver 21, rebuilds the manifest and spread in that
 copy, and checks for exit 1 from the solver check. It also checks the spread
 function with known unequal values. The saved reference files are kept intact.
+
+## The calls around training
+
+`interface/` holds the C results for model files, probabilities, weight access,
+cross-validation, parameter search and the two commands.
+`scripts/check_interface.py` writes the cases in `interface/corpus/` with seed
+`0xC0FFEE`, builds `driver/interface_driver.cpp` and the C commands with `-O0`,
+with `-O2` and with sanitizers, and requires equal files from all three.
+`numbers.json` holds 2500 doubles by their bits, with the C text for `%.17g`
+and `%g`. `commands.json` holds command lines with their files and output.
+The driver calls `srand(1)` before each call.
