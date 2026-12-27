@@ -57,7 +57,30 @@ pub(crate) fn in_order<T: Send>(
 mod tests {
     use super::in_order;
     use crate::Error;
-    use std::num::NonZeroUsize;
+    use std::{
+        num::NonZeroUsize,
+        sync::{Condvar, Mutex},
+        time::Duration,
+    };
+
+    #[test]
+    #[expect(clippy::unwrap_used, reason = "The test uses fixed thread counts")]
+    fn two_threads_work_at_the_same_time() {
+        // Each job waits for the other. One thread alone cannot do that.
+        let started = Mutex::new(0);
+        let both = Condvar::new();
+        let met = in_order(NonZeroUsize::new(2).unwrap(), 2, |_| {
+            let mut count = started.lock().unwrap();
+            *count += 1;
+            both.notify_all();
+            let limit = Duration::from_secs(30);
+            let (_count, wait) = both
+                .wait_timeout_while(count, limit, |count| *count < 2)
+                .unwrap();
+            Ok(!wait.timed_out())
+        });
+        assert_eq!(met.unwrap(), [true, true]);
+    }
 
     #[test]
     #[expect(clippy::unwrap_used, reason = "The test uses fixed thread counts")]

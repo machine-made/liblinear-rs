@@ -1,0 +1,13 @@
+solvers 6
+C 100
+eps 0.01
+bias 0
+p 1
+nu 0.3
+regularize_bias 1
+weights 1 0 3
+features 3
+rows 2
+data
+0 2:-0.8 3:-0.1
+0

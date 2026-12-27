@@ -1,0 +1,8 @@
+solver_type MCSVM_CS
+nr_class 3
+label 1 2 0
+nr_feature 2
+bias -1
+w
+-0.484375 0.46875 0.015625 
+0.515625 0.46875 -0.984375 

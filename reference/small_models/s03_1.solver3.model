@@ -1,0 +1,9 @@
+solver_type L2R_L1LOSS_SVC_DUAL
+nr_class 3
+label 4 3 1
+nr_feature 2
+bias 0
+w
+-0.74999383740756997 4.7892146885225887e-05 0 
+0.99997534963027956 2 -2 
+0 0 0 

@@ -1,0 +1,8 @@
+solver_type ONECLASS_SVM
+nr_class 2
+nr_feature 2
+bias -1
+rho 1
+w
+-1.0000000000000002 
+1 

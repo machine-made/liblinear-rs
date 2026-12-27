@@ -33,6 +33,8 @@ include = [
     "!reference/parity/**",
     "!reference/perf/**",
     "!reference/real_data_manifest.json",
+    "!reference/small/**",
+    "!reference/small_models/**",
     "!reference/spread.json",
     "!reference/tolerances.json",
     "!tests/**",
@@ -96,6 +98,10 @@ path = "tests/calibration.rs"
 [[test]]
 name = "libm"
 path = "tests/libm.rs"
+
+[[test]]
+name = "small_cases"
+path = "tests/small_cases.rs"
 
 [[test]]
 name = "determinism"

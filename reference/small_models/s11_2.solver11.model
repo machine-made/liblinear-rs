@@ -1,0 +1,7 @@
+solver_type L2R_L2LOSS_SVR
+nr_class 2
+nr_feature 1
+bias 1
+w
+0 
+0.25 
