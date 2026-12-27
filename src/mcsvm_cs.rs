@@ -31,6 +31,51 @@ fn feature_weights(feature: usize, k: usize) -> Result<Range<usize>, Error> {
     Ok(start..end)
 }
 
+/// Add the scores of one row for `N` classes to `sums`.
+///
+/// C loops over the classes inside the features. Here the sums of a few classes
+/// stay in registers. Each sum has the terms and order of C.
+#[inline]
+fn add_scores<const N: usize>(
+    row: &[Feature],
+    w: &[f64],
+    k: usize,
+    classes: &[usize; N],
+    sums: &mut [f64; N],
+) -> Result<(), Error> {
+    let mut local = *sums;
+    for feature in row {
+        let weights = w
+            .get(feature_weights(feature.index, k)?)
+            .ok_or_else(Error::overflow)?;
+        for (sum, &class) in local.iter_mut().zip(classes) {
+            *sum += *at(weights, class)? * feature.value;
+        }
+    }
+    *sums = local;
+    Ok(())
+}
+
+/// Add `N` steps times one row to the weights of `N` classes.
+#[inline]
+fn add_steps<const N: usize>(
+    row: &[Feature],
+    w: &mut [f64],
+    k: usize,
+    classes: &[usize; N],
+    steps: &[f64; N],
+) -> Result<(), Error> {
+    for feature in row {
+        let weights = w
+            .get_mut(feature_weights(feature.index, k)?)
+            .ok_or_else(Error::overflow)?;
+        for (&class, &step) in classes.iter().zip(steps) {
+            *at_mut(weights, class)? += step * feature.value;
+        }
+    }
+    Ok(())
+}
+
 fn solve_sub_problem(
     a: f64,
     yi: usize,
@@ -169,24 +214,32 @@ pub(crate) fn solve(
             if a > 0.0 {
                 let mut active = *at(&active_size_i, i)?;
                 let g_len = g.len();
-                g.get_mut(..active)
-                    .ok_or_else(|| Error::range(active, g_len))?
-                    .fill(1.0);
+                let gradients = g
+                    .get_mut(..active)
+                    .ok_or_else(|| Error::range(active, g_len))?;
+                gradients.fill(1.0);
                 let yi = *at(&y_index, i)?;
                 if yi < active {
-                    *at_mut(&mut g, yi)? = 0.0;
+                    *at_mut(gradients, yi)? = 0.0;
                 }
                 let row = *at(rows, i)?;
                 let active_classes = alpha_index_i
                     .get(..active)
                     .ok_or_else(|| Error::range(active, k))?;
-                for feature in row {
-                    let weights = w
-                        .get(feature_weights(feature.index, k)?)
-                        .ok_or_else(Error::overflow)?;
-                    for (slot, &class) in g.iter_mut().zip(active_classes) {
-                        *slot += *at(weights, class)? * feature.value;
-                    }
+                let (fours, rest) = gradients.as_chunks_mut::<4>();
+                let (class_fours, class_rest) = active_classes.as_chunks::<4>();
+                for (sums, classes) in fours.iter_mut().zip(class_fours) {
+                    add_scores(row, w, k, classes, sums)?;
+                }
+                let (twos, rest) = rest.as_chunks_mut::<2>();
+                let (class_twos, class_rest) = class_rest.as_chunks::<2>();
+                for (sums, classes) in twos.iter_mut().zip(class_twos) {
+                    add_scores(row, w, k, classes, sums)?;
+                }
+                let (ones, _) = rest.as_chunks_mut::<1>();
+                let (class_ones, _) = class_rest.as_chunks::<1>();
+                for (sums, classes) in ones.iter_mut().zip(class_ones) {
+                    add_scores(row, w, k, classes, sums)?;
                 }
                 let mut min_g = f64::INFINITY;
                 let mut max_g = f64::NEG_INFINITY;
@@ -277,13 +330,20 @@ pub(crate) fn solve(
                     }
                 }
                 let row = *at(rows, i)?;
-                for feature in row {
-                    let weights = w
-                        .get_mut(feature_weights(feature.index, k)?)
-                        .ok_or_else(Error::overflow)?;
-                    for (&class, &step) in d_ind.iter().zip(&d_val).take(nz_d) {
-                        *at_mut(weights, class)? += step * feature.value;
-                    }
+                let classes = d_ind.get(..nz_d).ok_or_else(|| Error::range(nz_d, k))?;
+                let steps = d_val.get(..nz_d).ok_or_else(|| Error::range(nz_d, k))?;
+                let (class_fours, class_rest) = classes.as_chunks::<4>();
+                let (fours, rest) = steps.as_chunks::<4>();
+                for (steps, classes) in fours.iter().zip(class_fours) {
+                    add_steps(row, w, k, classes, steps)?;
+                }
+                let (class_twos, class_ones) = class_rest.as_chunks::<2>();
+                let (twos, ones) = rest.as_chunks::<2>();
+                for (steps, classes) in twos.iter().zip(class_twos) {
+                    add_steps(row, w, k, classes, steps)?;
+                }
+                for (&step, &class) in ones.iter().zip(class_ones) {
+                    add_steps(row, w, k, &[class], &[step])?;
                 }
             }
             s = s.checked_add(1).ok_or_else(Error::overflow)?;
