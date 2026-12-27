@@ -279,7 +279,7 @@ def main() -> None:
         report["rerun"] = run
         report["repeatability"] = {"changes": changes, "all_within_10_percent": all(c["within_10_percent"] for c in changes),
                                    "max_relative_change": max(c["relative_change"] for c in changes),
-                                   "note": "WSL2 scheduler and shared-machine load can affect short calls; no runs are averaged"}
+                                   "note": "Other load on the machine can affect short calls; no runs are averaged"}
     REPORT.parent.mkdir(exist_ok=True)
     REPORT.write_text(json.dumps(rounded(report), indent=2, sort_keys=True, allow_nan=False) + "\n")
     if previous is not None:

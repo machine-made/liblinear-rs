@@ -192,13 +192,22 @@ Per-solver counts and the commands to reproduce them are in
 
 ## Measured speed and memory
 
-On 20 dataset and solver pairs, Rust/C ratios range from **1.001 to 1.730**
-for training time, **1.034 to 1.843** for prediction time and **0.911 to
-1.721** for peak resident memory. Lower is better. The CPU was an Intel Xeon
-E5-2620 v3 at 2.40 GHz. Builds used rustc 1.99.1 in release mode and g++
-15.2.0 at `-O2`.
-See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the method, prediction
-times, rerun checks and memory follow-up items. These are stage A measurements.
+On 20 dataset and solver pairs, C LIBLINEAR trains faster in 11 and this crate
+in 9. This crate needs more memory in 15 of them. Each value divides the median
+of Rust by the median of C, so lower is better for Rust:
+
+| | Lowest | Geometric mean | Highest |
+| --- | ---: | ---: | ---: |
+| Training time | 0.682 | 0.971 | 1.231 |
+| Prediction time | 0.762 | 0.930 | 1.037 |
+| Peak memory | 0.869 | 1.133 | 1.728 |
+
+The prediction times favor Rust, because its `train` call scores the same rows
+just before.
+
+The CPU was an AMD Ryzen 9 9900X. Builds used rustc 1.101.0 in release mode and
+g++ 16.2.1 at `-O2`. See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for each
+pair, the method and the limits.
 
 ## Build and test
 
