@@ -192,9 +192,11 @@ Per-solver counts and the commands to reproduce them are in
 
 ## Measured speed and memory
 
-On 20 dataset and solver pairs, C LIBLINEAR trains faster in 11 and this crate
-in 9. This crate needs more memory in 15 of them. Each value divides the median
-of Rust by the median of C, so lower is better for Rust:
+In the first run on 20 dataset and solver pairs, C LIBLINEAR trained faster in
+11 and this crate in 9. Two of them, a9a with solvers 5 and 7, changed sides in
+the rerun and are too close to call. This crate needs more memory in 15 of the
+20. Each value divides the median of Rust by the median of C, so lower is
+better for Rust:
 
 | | Lowest | Geometric mean | Highest |
 | --- | ---: | ---: | ---: |
@@ -229,10 +231,11 @@ are not in the published crate):
 python3 scripts/check_reference.py
 python3 scripts/check_reference.py --self-test
 python3 scripts/check_interface.py
+bash scripts/freeze_models.sh --check
 ```
 
-`check_interface.py` also needs g++. It builds the C source three times, once
-with the address and undefined-behaviour sanitizers.
+`check_interface.py` and `freeze_models.sh` also need g++. Each builds the C
+source three times, once with the address and undefined-behaviour sanitizers.
 
 `python3 scripts/compare_commands.py --seed 1` compares the Rust commands with
 the C commands on 400 new random data sets. Another seed makes other data.
@@ -240,8 +243,8 @@ the C commands on 400 new random data sets. Another seed makes other data.
 `bash scripts/freeze_reference.sh` replaces the saved reference files. See
 [reference/BUILD.md](reference/BUILD.md) for the build record and
 [vendor/liblinear/PROVENANCE.md](vendor/liblinear/PROVENANCE.md) for the
-source record. Proofs and Miri (workflow `heavy.yml`) and fuzzing and mutation
-runs ([docs/HEAVY_CHECKS.md](docs/HEAVY_CHECKS.md)) are started by hand; see
+source record. We start proofs and Miri (workflow `heavy.yml`) and fuzzing and
+mutation runs ([docs/HEAVY_CHECKS.md](docs/HEAVY_CHECKS.md)) by hand; see
 "Hand-run checks" in [CONTRACT.md](CONTRACT.md).
 
 ## Contributing and security

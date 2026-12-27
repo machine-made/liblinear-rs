@@ -10,7 +10,13 @@ bash scripts/heavy_x3.sh mutants    # all eight shards; "mutants 3" runs one
 bash scripts/heavy_x3.sh all        # both, one after the other
 ```
 
-`--dry-run` prints the commands and installs and runs nothing.
+Run one check at a time on a machine. The checks share `fuzz/`, `mutants.out/`
+and the installed tools. They build and run the code of the clone under your
+account, so check out only code that you trust.
+
+`--dry-run` prints the commands. It installs nothing and runs no check. It asks
+`cargo fuzz list` for the names of the targets. If `cargo-fuzz` is not installed,
+it prints the commands once, with `TARGET` in place of the names.
 
 ## Fuzzing
 
@@ -30,14 +36,15 @@ The script needs `cargo-mutants` and `cargo-nextest`. Each mutant gets 300
 seconds. Each shard prints the count of caught, missed, unviable and timed-out
 mutants and the names of the missed ones.
 
-`RESULT: DONE` means that every shard finished. Missed mutants and timeouts are
-findings to review, so `mutants` still exits with 0. `all` exits with 1 if one
-of the two checks failed, also after a `RESULT: DONE`.
+`RESULT: DONE` means that every selected shard finished: `mutants 3` says
+nothing about the other seven. Missed mutants and timeouts are findings to
+review, so `mutants` still exits with 0. `all` exits with 1 if one of the two
+checks failed, also after a `RESULT: DONE`.
 
 ## Logs
 
 The script prints the path of its log, a file in `target/heavy-checks/`.
 `mutants.out/` holds the output of the last shard only; the log holds the
-summary of each one. Each command runs at low priority with two threads.
+summary of each one. The checks run at low priority with two threads.
 
 Kani and Miri stay in the workflow `heavy.yml`, which is also started by hand.

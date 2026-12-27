@@ -73,7 +73,8 @@ run() {
 }
 
 cargo_command() {
-    run nice -n 19 env OMP_NUM_THREADS=2 RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 "${wrapper[@]}" cargo "$@"
+    run nice -n 19 env OMP_NUM_THREADS=2 RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 \
+        NEXTEST_TEST_THREADS=2 "${wrapper[@]}" cargo "$@"
 }
 
 check_tools() {
@@ -89,6 +90,16 @@ check_tools() {
 # Track installations owned by this run (fuzz nightly and cargo-fuzz only).
 installed_toolchain=false
 installed_cargo_fuzz=false
+
+# Cargo finds cargo-fuzz in its own folder also when PATH does not name it.
+have_cargo_fuzz() {
+    local installed
+    # Only a dry run gets here without cargo.
+    command -v cargo >/dev/null 2>&1 || return 1
+    command -v cargo-fuzz >/dev/null 2>&1 && return 0
+    installed=$(cargo install --list) || return 2
+    grep -q '^cargo-fuzz v' <<< "$installed"
+}
 
 remove_one() {
     if [[ $dry_run == true ]]; then
@@ -140,17 +151,20 @@ run_fuzz() {
         installed_toolchain=true
         run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal || return 1
     fi
-    if [[ $dry_run == true ]]; then
-        if ! command -v cargo-fuzz >/dev/null 2>&1; then
-            cargo_command install --locked cargo-fuzz
-        fi
-    elif ! command -v cargo-fuzz >/dev/null 2>&1; then
-        installed_cargo_fuzz=true
+    local found=0
+    have_cargo_fuzz || found=$?
+    if [[ $found -eq 2 ]]; then
+        printf 'Cannot read the list of installed Cargo packages.\n' >&2
+        return 1
+    fi
+    if [[ $found -eq 1 ]]; then
+        # A dry run prints this command only.
+        [[ $dry_run == true ]] || installed_cargo_fuzz=true
         cargo_command install --locked cargo-fuzz || return 1
     fi
     # The fuzz crate names the targets, so a new one runs without a change here.
     local listed target targets status=0 code
-    if [[ $dry_run == true ]] && ! command -v cargo-fuzz >/dev/null 2>&1; then
+    if [[ $dry_run == true && $found -eq 1 ]]; then
         printf 'Without cargo-fuzz the names are not known here. The run reads them from cargo fuzz list.\n'
         listed=TARGET
     else
@@ -206,12 +220,20 @@ run_mutants() {
         esac
         counts=()
         for category in caught missed unviable timeout; do
-            count=$(wc -l < "$repo_root/mutants.out/$category.txt" 2>/dev/null || printf '0')
+            # A finished shard writes all four files. A missing one is no zero.
+            if ! count=$(wc -l < "$repo_root/mutants.out/$category.txt"); then
+                printf 'Mutation shard %s/8 left no list of %s mutants.\n' "$shard" "$category"
+                return 1
+            fi
             counts+=("$count")
         done
         printf 'Shard %s/8: caught=%s missed=%s unviable=%s timeout=%s\n' "$shard" "${counts[@]}"
         printf 'Missed mutants for shard %s/8:\n' "$shard"
-        cat "$repo_root/mutants.out/missed.txt" 2>/dev/null || printf '(none)\n'
+        if [[ ${counts[1]} -eq 0 ]]; then
+            printf '(none)\n'
+        else
+            cat "$repo_root/mutants.out/missed.txt" || return 1
+        fi
     done
     if [[ $dry_run == false ]]; then
         printf 'RESULT: DONE\n'

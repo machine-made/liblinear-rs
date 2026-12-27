@@ -140,8 +140,8 @@ The aggregate stores a `problems` array. Each entry has `name`,
 assembling this array. The Rust test checks the aggregate and source hashes
 before it compares every model field by bits.
 
-Coverage uses `gcov -j -b $WORK/liblinear-l1/l1_reference_O0-linear.gcno`.
-Run gcov with `$WORK/liblinear-l1` as its working folder. Remove the `.gcda`
+For coverage, run `cd "$WORK/liblinear-l1"` and then
+`gcov -j -b l1_reference_O0-linear.gcno`. Remove the `.gcda`
 files in that folder before each separate coverage run. Run all 28 solver
 5 and 6 corpus cases to get the combined corpus counts. Run each extra case
 alone to get its counts. The saved coverage rows use source line numbers,

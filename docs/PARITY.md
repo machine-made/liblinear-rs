@@ -29,6 +29,18 @@ python3 scripts/check_interface.py
 cargo nextest run --locked --test interface
 ```
 
+Model files are also compared for every case of the main corpus: 159 case and
+solver pairs over all 12 solvers. `tests/model_io.rs` trains in Rust and requires
+that the model file has the same bytes as the C file. It also reads each C file in Rust and requires the saved
+weights, decision values and predictions by bits. All 159 are equal. The report
+is [reference/parity/model_io.json](../reference/parity/model_io.json), with the
+SHA-256 of each file. Run it again with:
+
+```sh
+bash scripts/freeze_models.sh --check
+cargo nextest run --locked --test model_io
+```
+
 `scripts/compare_commands.py` runs the commands of both builds on random data
 and options and requires equal bytes on standard output and in the files. With seeds 20261222 and 7, all 800 runs
 are equal: 519 fits with predictions, 235 cross-validations and 46 searches.

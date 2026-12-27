@@ -81,3 +81,16 @@ with `-O2` and with sanitizers, and requires equal files from all three.
 `numbers.json` holds 2500 doubles by their bits, with the C text for `%.17g`
 and `%g`. `commands.json` holds command lines with their files and output.
 The driver calls `srand(1)` before each call.
+
+## Model files
+
+`models/` holds the file that C `save_model` writes for each case and solver
+of `corpus/`: 159 model files from 158 cases. They are joined into one file for
+each solver, `solverN.txt`, so that a change to them stays small enough to
+review. A line `== CASE.solverN.model` stands before the unchanged bytes of each.
+`bash scripts/freeze_models.sh` writes them with `driver/model_driver.cpp`, only
+if the folder does not exist. With `--check`, the script makes them again and
+compares the bytes with the saved files. Both modes require equal files from
+builds with `-O0`, with `-O2` and with sanitizers. The driver also loads each
+file in C. The loaded model must give the same decision values by bits and the
+same file when it is saved again.

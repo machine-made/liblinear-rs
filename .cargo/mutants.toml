@@ -2,3 +2,6 @@
 # scripts/heavy_x3.sh sets the per-mutant timeout. This file has no absolute timeout key.
 test_tool = "nextest"
 additional_cargo_args = ["--locked"]
+# Kani compiles the kani_proofs modules and the tests do not. No test can catch a
+# mutant there. Kani checks these proofs in the workflow heavy.yml.
+exclude_re = ["kani_proofs::"]
