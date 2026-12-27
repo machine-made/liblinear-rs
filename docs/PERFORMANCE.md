@@ -59,9 +59,9 @@ The C `train` call does not score them. Rust's `predict` allocates its result;
 the C driver fills a result vector allocated before the clock starts. Both
 predict on the training rows. The prediction times favor Rust: its `train` call
 scored the same rows just before in the same process, so memory for the scores
-was already in use. The first prediction in a new process can take longer, and
-this report doesn't measure it. Peak RSS covers the whole process, including
-its case reader and retained model. It does not isolate solver workspace.
+was already in use. This report does not measure the first prediction in a new
+process. Peak RSS covers the whole process, including its case reader and
+retained model. It does not isolate solver workspace.
 The driver checksum checks the prediction count and sum. It does not replace
 the bit comparisons in [PARITY.md](PARITY.md).
 

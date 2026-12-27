@@ -192,9 +192,11 @@ Per-solver counts and the commands to reproduce them are in
 
 ## Measured speed and memory
 
-On 20 dataset and solver pairs, C LIBLINEAR trains faster in 11 and this crate
-in 9. This crate needs more memory in 15 of them. Each value divides the median
-of Rust by the median of C, so lower is better for Rust:
+In the first run on 20 dataset and solver pairs, C LIBLINEAR trained faster in
+11 and this crate in 9. Two of them, a9a with solvers 5 and 7, changed sides in
+the rerun and are too close to call. This crate needs more memory in 15 of the
+20. Each value divides the median of Rust by the median of C, so lower is
+better for Rust:
 
 | | Lowest | Geometric mean | Highest |
 | --- | ---: | ---: | ---: |

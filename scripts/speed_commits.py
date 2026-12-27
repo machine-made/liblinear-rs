@@ -8,12 +8,14 @@ OUT is a new folder outside the repository. LIBLINEAR_REAL_DATA_CACHE selects
 the data cache of real_data_parity.py. The first commit is the base. It runs a
 second time as "again": the difference between the two is the noise.
 
-Each model file must first equal the one of the C program, byte for byte. Then
-every round runs all programs once, and each round starts with another one.
+Each model file and each file with the predictions for all rows must first equal
+the one of the C program, byte for byte. Then every round runs all programs
+once, and each round starts with another one.
 
 ROUNDS sets the number of rounds (15). PAIRS selects pairs, for example
 PAIRS="a9a:1 satimage.scale:4". ANY_DATA=1 accepts data without the pinned
-hash, for a test of this script only.
+hash, for a test of this script only. The samples then go to
+samples-any-data.json instead of samples.json.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -69,7 +72,8 @@ def build_c(harness: ModuleType, out: Path) -> None:
     library = [parity.VENDOR / name for name in parity.SOURCES]
     compiler = ["g++", "-std=c++11", "-O2", f"-I{parity.VENDOR}"]
     run(*compiler, source, *library, "-o", out / "speed_c")
-    run(*compiler, "-w", parity.VENDOR / "train.c", *library, "-o", out / "train_c")
+    for name in ("train", "predict"):
+        run(*compiler, "-w", parity.VENDOR / f"{name}.c", *library, "-o", out / f"{name}_c")
 
 
 def main() -> int:
@@ -78,12 +82,19 @@ def main() -> int:
     out, commits = Path(sys.argv[1]).resolve(), sys.argv[2:]
     if out.is_relative_to(ROOT):
         raise SystemExit("OUT must be outside the repository")
+    if {"again", "C"} & set(commits) or len(set(commits)) != len(commits):
+        raise SystemExit("Name each commit once. The names again and C are used in the report")
     cache = Path(os.environ["LIBLINEAR_REAL_DATA_CACHE"]).resolve()
     rounds = int(os.environ.get("ROUNDS", "15"))
+    if rounds < 1:
+        raise SystemExit("ROUNDS must be 1 or more")
     pairs = PAIRS
     if "PAIRS" in os.environ:
         split = [pair.rsplit(":", 1) for pair in os.environ["PAIRS"].split()]
         pairs = [(name, int(solver)) for name, solver in split]
+    if not pairs:
+        raise SystemExit("PAIRS must name at least one pair, for example a9a:1")
+    any_data = os.environ.get("ANY_DATA") == "1"
     out.mkdir()
     sys.dont_write_bytecode = True
     harness = load_harness()
@@ -100,20 +111,27 @@ def main() -> int:
 
     cases = {}
     for name, solver in pairs:
-        text = parity.text_path(cache, datasets[name])
+        # Copy the data first, so that the checked bytes are the ones used below.
+        text = out / f"{name}.txt"
+        shutil.copyfile(parity.text_path(cache, datasets[name]), text)
         found = hashlib.sha256(text.read_bytes()).hexdigest()
-        if found != datasets[name]["text_sha256"] and "ANY_DATA" not in os.environ:
-            raise SystemExit(f"{text} is not the pinned data")
+        if found != datasets[name]["text_sha256"] and not any_data:
+            raise SystemExit(f"The cache does not hold the pinned data of {name}")
         cases[name, solver] = case = out / f"{name}-{solver}.case.txt"
         run(sys.executable, "-I", parity.CONVERTER, text, case, solver,
             p["C"], p["eps"], p["bias"], p["p"], p["nu"])
         options = ["-s", solver, "-c", p["C"], "-e", p["eps"], "-B", p["bias"], "-p", p["p"], "-q"]
         run(out / "train_c", *options, text, out / "c.model")
+        run(out / "predict_c", text, out / "c.model", out / "c.labels")
         for commit, folder in folders.items():
             run(folder / "liblinear-train", *options, text, out / "rust.model")
             if (out / "c.model").read_bytes() != (out / "rust.model").read_bytes():
                 raise SystemExit(f"Different model: {name}, solver {solver}, {commit}")
-    print(f"{len(pairs)} of {len(pairs)} model files equal C, for each of {len(commits)} commits")
+            run(folder / "liblinear-predict", text, out / "rust.model", out / "rust.labels")
+            if (out / "c.labels").read_bytes() != (out / "rust.labels").read_bytes():
+                raise SystemExit(f"Different predictions: {name}, solver {solver}, {commit}")
+    print(f"{len(pairs)} of {len(pairs)} model files and prediction files equal C,"
+          f" for each of {len(commits)} commits")
 
     names = list(programs)
     report: dict[str, object] = {}
@@ -125,10 +143,11 @@ def main() -> int:
             first = i % len(names)
             for n in names[first:] + names[:first]:
                 samples[n].append(harness.measure(programs[n], case, out / "rss.txt"))
+        # The prediction files are equal by bytes. The sum checks each timed run.
         if len({s["checksum"] for runs in samples.values() for s in runs}) != 1:
             raise SystemExit(f"The predictions differ: {name}, solver {solver}")
         report[f"{name} solver {solver}"] = samples
-        (out / "samples.json").write_text(json.dumps(report, indent=1) + "\n")
+        (out / ("samples-any-data.json" if any_data else "samples.json")).write_text(json.dumps(report, indent=1) + "\n")
         time = {n: median(s["train_seconds"] for s in runs) for n, runs in samples.items()}
         memory = {n: median(s["peak_rss_kib"] for s in runs) for n, runs in samples.items()}
         print(f"\n{name}, solver {solver}: train ms, time / base, time / C, peak memory / base")
