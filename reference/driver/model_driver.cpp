@@ -7,6 +7,8 @@
 #include "ref_driver.cpp"
 #undef main
 
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 
@@ -30,9 +32,13 @@ std::vector<double> read_start_weights(std::string path) {
     path.replace(path.size() - 4, 4, ".init");
     std::ifstream input(path);
     std::vector<double> weights;
-    double value;
-    while (input >> value) weights.push_back(value);
-    require(!input.is_open() || input.eof(), "The start weights are not valid.");
+    std::string word;
+    while (input >> word) {
+        char* end = nullptr;
+        weights.push_back(std::strtod(word.c_str(), &end));
+        require(*end == '\0' && std::isfinite(weights.back()), "The start weights are not valid.");
+    }
+    require(!input.is_open() || !weights.empty(), "The file of start weights is empty.");
     return weights;
 }
 
