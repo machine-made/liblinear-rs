@@ -57,15 +57,18 @@ pub(crate) fn in_order<T: Send>(
 mod tests {
     use super::in_order;
     use crate::Error;
-    use std::{
-        num::NonZeroUsize,
-        sync::{Condvar, Mutex},
-        time::Duration,
-    };
+    use std::num::NonZeroUsize;
 
+    // Without a second thread, `in_order` runs the jobs one after the other. That
+    // is right on WebAssembly, so the test does not apply there.
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     #[expect(clippy::unwrap_used, reason = "The test uses fixed thread counts")]
     fn two_threads_work_at_the_same_time() {
+        use std::{
+            sync::{Condvar, Mutex},
+            time::Duration,
+        };
         // Each job waits for the other. One thread alone cannot do that.
         let started = Mutex::new(0);
         let both = Condvar::new();

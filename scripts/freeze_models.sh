@@ -28,8 +28,8 @@ if [[ -z "$mode" && "$(g++ -dumpfullversion)" != 13.3.0 ]]; then
     exit 1
 fi
 work=$(mktemp -d)
-new="$repo/reference/.new_models.$$"
-trap 'rm -rf "$work" "$new"' EXIT
+new=
+trap 'rm -rf "$work" ${new:+"$new"}' EXIT
 
 # make_folder BUILD CASES FOLDER
 make_folder() {
@@ -67,15 +67,24 @@ make_files O2 -O2
 make_files sanitizer -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
 diff -rq "$work/O0" "$work/O2"
 diff -rq "$work/O0" "$work/sanitizer"
+# Compare the folders that exist before a missing one is written.
 for folder in "${folders[@]}"; do
     saved="$repo/reference/$folder"
-    if [[ -z "$mode" && ! -e "$saved" ]]; then
+    if [[ -n "$mode" || -e "$saved" ]]; then
+        diff -rq "$saved" "$work/O2/$folder"
+    fi
+done
+for folder in "${folders[@]}"; do
+    saved="$repo/reference/$folder"
+    if [[ ! -e "$saved" ]]; then
         # Copy first and rename then, so that a stopped run leaves no half folder.
         # The rename fails if another run was faster.
-        cp -r "$work/O2/$folder" "$new"
-        mv -T "$new" "$saved"
+        new=$(mktemp -d "$repo/reference/.new_models.XXXXXX")
+        cp -r "$work/O2/$folder" "$new/$folder"
+        mv -T "$new/$folder" "$saved"
+        rmdir "$new"
+        new=
     fi
-    diff -rq "$saved" "$work/O2/$folder"
-    count=$(cat "$saved"/*.txt | grep -c '^== ')
+    count=$(cat "$work/O2/$folder"/*.txt | grep -c '^== ')
     echo "$count model files equal in builds O0, O2 and sanitizer and in reference/$folder"
 done

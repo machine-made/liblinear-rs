@@ -8,6 +8,7 @@
 #undef main
 
 #include <cstring>
+#include <set>
 
 namespace {
 using Owned = std::unique_ptr<model, void (*)(model*)>;
@@ -33,6 +34,14 @@ std::vector<double> read_start_weights(std::string path) {
     while (input >> value) weights.push_back(value);
     require(!input.is_open() || input.eof(), "The start weights are not valid.");
     return weights;
+}
+
+// C train reads one start weight for each model weight and does not check the
+// count. Only solvers 0, 2 and 11 take them.
+size_t start_weight_count(const Case& c, int solver) {
+    const size_t classes = std::set<int>(c.labels.begin(), c.labels.end()).size();
+    const size_t columns = solver == L2R_L2LOSS_SVR || classes == 2 ? 1 : classes;
+    return (c.features + (c.bias >= 0 ? 1 : 0)) * columns;
 }
 
 void save_run(Case& c, int solver, const std::string& path) {
@@ -79,8 +88,11 @@ int main(int argc, char** argv) {
         Case c = read_case(argv[1]);
         std::vector<double> start = read_start_weights(argv[1]);
         c.param.init_sol = start.empty() ? nullptr : start.data();
-        for (int solver : c.solvers)
+        for (int solver : c.solvers) {
+            require(start.empty() || start.size() == start_weight_count(c, solver),
+                    "The number of start weights is wrong.");
             save_run(c, solver, std::string(argv[2]) + ".solver" + std::to_string(solver) + ".model");
+        }
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
