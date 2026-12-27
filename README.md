@@ -152,6 +152,8 @@ Things to know:
 - `Model` holds the weights, `rho` for one-class models, the labels, and the
   decision values and predictions for the training rows. `Model::predict` and
   `Model::decision_values` score another `Problem`.
+- `train_without_scores` gives the same model without those decision values
+  and predictions, as the C library does. It saves one pass over the rows.
 - `Error` names the failed check and the correction.
 - Results are the same on every run and every thread count on one CPU type.
   Only `cross_validation_with_threads`, `cross_validation_with_row_weights`,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Squared hinge loss from `l2r_erm_fun` and `l2r_l2_svc_fun`.
 
-use std::hint::black_box;
+use std::{hint::black_box, ops::Range};
 
 use crate::{Error, Feature};
 
@@ -74,9 +74,31 @@ pub(crate) struct Objective<'a> {
     wtw: f64,
 }
 
+/// Return the positions in `w` of a row without gaps, such as a row of a dense
+/// table. Then one check covers the whole row.
+///
+/// The indices of a checked row increase, so the first and the last one show
+/// that none is missing. A short row returns early: its last feature would cost
+/// a read from memory.
+#[inline]
+fn positions(row: &[Feature], width: usize) -> Option<Range<usize>> {
+    if row.len() <= width / 2 {
+        return None;
+    }
+    let end = row.last()?.index;
+    let start = row.first()?.index.checked_sub(1)?;
+    (end.checked_sub(start) == Some(row.len())).then_some(start..end)
+}
+
 #[inline]
 pub(crate) fn sparse_dot(w: &[f64], row: &[Feature]) -> f64 {
     let mut value = 0.0;
+    if let Some(part) = positions(row, w.len()).and_then(|range| w.get(range)) {
+        for (weight, feature) in part.iter().zip(row) {
+            value += weight * feature.value;
+        }
+        return value;
+    }
     for feature in row {
         let index = feature.index.wrapping_sub(1);
         #[expect(
@@ -92,6 +114,12 @@ pub(crate) fn sparse_dot(w: &[f64], row: &[Feature]) -> f64 {
 
 #[inline]
 pub(crate) fn sparse_axpy(a: f64, row: &[Feature], out: &mut [f64]) {
+    if let Some(part) = positions(row, out.len()).and_then(|range| out.get_mut(range)) {
+        for (slot, feature) in part.iter_mut().zip(row) {
+            *slot += a * feature.value;
+        }
+        return;
+    }
     for feature in row {
         let index = feature.index.wrapping_sub(1);
         #[expect(
@@ -330,5 +358,64 @@ impl crate::tron::Objective for Objective<'_> {
         }
         self.wtw += alpha * alpha * sts + 2.0 * alpha * wts;
         alpha
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{positions, sparse_axpy, sparse_dot};
+    use crate::Feature;
+    use proptest::prelude::*;
+
+    /// The two C loops, with one lookup for each feature.
+    fn as_in_c(w: &[f64], row: &[Feature], a: f64) -> Option<(f64, Vec<f64>)> {
+        let (mut dot, mut out) = (0.0, w.to_vec());
+        for feature in row {
+            let index = feature.index.checked_sub(1)?;
+            dot += w.get(index)? * feature.value;
+            *out.get_mut(index)? += a * feature.value;
+        }
+        Some((dot, out))
+    }
+
+    proptest! {
+        /// Rows without gaps, with gaps at any place, and empty rows.
+        #[test]
+        fn rows_with_and_without_gaps_give_the_bits_of_c(
+            w in prop::collection::vec(-1.0e3_f64..1.0e3, 1..40),
+            values in prop::collection::vec(-1.0e3_f64..1.0e3, 40),
+            left_out in prop::collection::btree_set(0_usize..40, 0..4),
+            (skip, take) in (0_usize..6, 0_usize..=40),
+            a in -1.0e3_f64..1.0e3,
+        ) {
+            let row: Vec<_> = (1..=w.len())
+                .zip(values)
+                .skip(skip)
+                .take(take)
+                .filter(|(index, _)| !left_out.contains(index))
+                .map(|(index, value)| Feature { index, value })
+                .collect();
+            let expected = as_in_c(&w, &row, a);
+            let dot = sparse_dot(&w, &row);
+            let mut out = w.clone();
+            sparse_axpy(a, &row, &mut out);
+            let bits = |(dot, out): (f64, Vec<f64>)| {
+                (dot.to_bits(), out.into_iter().map(f64::to_bits).collect::<Vec<_>>())
+            };
+            prop_assert_eq!(expected.map(bits), Some(bits((dot, out))));
+        }
+    }
+
+    #[test]
+    fn only_a_long_row_without_gaps_has_positions() {
+        let row = |indices: &[usize]| -> Vec<_> {
+            let feature = |&index| Feature { index, value: 1.0 };
+            indices.iter().map(feature).collect()
+        };
+        assert_eq!(positions(&row(&[1, 2, 3, 4]), 4), Some(0..4));
+        assert_eq!(positions(&row(&[2, 3, 4]), 4), Some(1..4));
+        assert_eq!(positions(&row(&[1, 2, 4]), 4), None);
+        assert_eq!(positions(&row(&[1, 2]), 4), None);
+        assert_eq!(positions(&[], 1), None);
     }
 }

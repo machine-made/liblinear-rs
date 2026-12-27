@@ -78,6 +78,36 @@ pub fn train(problem: &Problem, parameter: &Parameter) -> Result<Model, Error> {
     train_with_dot(problem, parameter, ddot)
 }
 
+/// Train without the scores of the training rows.
+///
+/// The model has the same weights, labels and rho as from [`train`], with the
+/// same bits. Its `decision_values` and `predictions` are empty: this call
+/// leaves out the pass over the training rows that fills them. C LIBLINEAR's
+/// `train` does not make that pass either. Use this call to save, score or
+/// inspect a model; [`Model::predict`] and [`Model::decision_values`] work as
+/// usual.
+///
+/// # Errors
+///
+/// Returns the same input errors as [`train`].
+///
+/// ```
+/// use liblinear::{Parameter, SolverType, parse_libsvm, train, train_without_scores};
+/// let data = parse_libsvm("+1 1:1\n-1 1:-1\n", -1.0)?;
+/// let parameter = Parameter::new(SolverType::L2rLr);
+/// let model = train_without_scores(&data, &parameter)?;
+/// assert!(model.predictions.is_empty() && model.decision_values.is_empty());
+/// assert_eq!(model.weights, train(&data, &parameter)?.weights);
+/// assert_eq!(model.predict(&data)?, [1.0, -1.0]);
+/// # Ok::<(), liblinear::Error>(())
+/// ```
+pub fn train_without_scores(problem: &Problem, parameter: &Parameter) -> Result<Model, Error> {
+    validate(problem, parameter)?;
+    let rows: Vec<_> = problem.rows.iter().map(Vec::as_slice).collect();
+    let mut stream = GlibcRand::new(1)?;
+    fit(&whole(problem, &rows), parameter, &mut || stream.next_u31())
+}
+
 /// Train with one weight for each row.
 ///
 /// A weight multiplies C, and the class weight, for the loss of its row.
@@ -112,6 +142,16 @@ pub fn train_with_row_weights(
     parameter: &Parameter,
     row_weights: &[f64],
 ) -> Result<Model, Error> {
+    let model = train_rows(problem, parameter, row_weights)?;
+    score_training_rows(model, problem)
+}
+
+/// Train with row weights and without the scores of the training rows.
+pub(crate) fn train_rows(
+    problem: &Problem,
+    parameter: &Parameter,
+    row_weights: &[f64],
+) -> Result<Model, Error> {
     validate(problem, parameter)?;
     validate_row_weights(problem, parameter, row_weights)?;
     let kept = Kept::new(
@@ -120,8 +160,7 @@ pub fn train_with_row_weights(
         row_weights.iter().copied(),
     );
     let mut stream = GlibcRand::new(1)?;
-    let model = fit(&kept.data(problem)?, parameter, &mut || stream.next_u31())?;
-    score_training_rows(model, problem)
+    fit(&kept.data(problem)?, parameter, &mut || stream.next_u31())
 }
 
 /// Check one weight for each row.

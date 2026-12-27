@@ -130,6 +130,7 @@ files of the main corpus are in `reference/models`.
 | C | Rust | Compared |
 | --- | --- | --- |
 | `train` | `train` | Weights and scores by bits (the solver sections below) |
+| `train` | `train_without_scores` | The model of `train` by bits, with empty `decision_values` and `predictions` |
 | `cross_validation` | `cross_validation` | Targets by bits, 2 folds, 5 folds and one row per fold |
 | `find_parameters` | `find_parameters` | C, p and score by bits; the printed steps by bytes |
 | `predict_values`, `predict` | `Model::decision_values`, `Model::predict` | By bits |
