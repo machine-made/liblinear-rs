@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# Run fuzzing and mutation checks on x3, one cargo command at a time.
+# Run fuzzing and mutation checks on our own machine, one cargo command at a time.
 # From the repo root: bash scripts/heavy_x3.sh fuzz [SECONDS], mutants [SHARD], or all.
-# Logs go to .jac/runs/liblinear-heavy-x3-UTC_DATE/ and the terminal.
+# Logs go to target/heavy-checks/UTC_TIME/ and the terminal.
 # Add --dry-run to print commands without installing tools or running checks.
 set -euo pipefail
 set -E
@@ -10,6 +10,11 @@ set -E
 repo_root=$(realpath -- "$(dirname -- "${BASH_SOURCE[0]}")/..")
 if ! command -v jobscope >/dev/null 2>&1 && [[ -x $HOME/bin/jobscope ]]; then
     PATH="$HOME/bin:$PATH"
+fi
+# jobscope limits memory and processors where it is installed.
+wrapper=()
+if command -v jobscope >/dev/null 2>&1; then
+    wrapper=(jobscope)
 fi
 if [[ $(pwd -P) != "$repo_root" || ! -f "$repo_root/Cargo.toml" ]]; then
     printf 'Run this script from the repository root.\n' >&2
@@ -68,12 +73,12 @@ run() {
 }
 
 cargo_command() {
-    run nice -n 19 env OMP_NUM_THREADS=2 RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 jobscope cargo "$@"
+    run nice -n 19 env OMP_NUM_THREADS=2 RAYON_NUM_THREADS=2 CARGO_BUILD_JOBS=2 "${wrapper[@]}" cargo "$@"
 }
 
 check_tools() {
     local tool
-    for tool in cargo rustup nice jobscope; do
+    for tool in cargo nice "$@"; do
         if ! command -v "$tool" >/dev/null 2>&1; then
             printf 'Missing required command: %s\n' "$tool" >&2
             [[ $dry_run == true ]] || return 1
@@ -96,20 +101,25 @@ remove_one() {
 }
 
 # Remove the nightly and cargo-fuzz only when this run installed them.
+# Try both, also when the first removal fails.
 remove_fuzz_installs() {
+    local failed=0
     if [[ $dry_run == true || $installed_toolchain == true ]]; then
-        remove_one rustup toolchain uninstall "$FUZZ_TOOLCHAIN"
+        remove_one rustup toolchain uninstall "$FUZZ_TOOLCHAIN" || failed=1
     fi
     if [[ $dry_run == true || $installed_cargo_fuzz == true ]]; then
-        remove_one cargo uninstall cargo-fuzz
+        remove_one cargo uninstall cargo-fuzz || failed=1
     fi
+    return "$failed"
 }
 
 # Cleanup handler registered on exit and signals.
 cleanup_on_exit() {
     local exit_code=$?
     if [[ $dry_run == false ]]; then
-        remove_fuzz_installs
+        if ! remove_fuzz_installs && [[ $exit_code -eq 0 ]]; then
+            exit_code=1
+        fi
         exit "$exit_code"
     fi
 }
@@ -119,7 +129,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 run_fuzz() {
-    check_tools
+    check_tools rustup || return 1
     if [[ $dry_run == true ]]; then
         printf 'Check rustup toolchain list; install only if %s is missing:\n' "$FUZZ_TOOLCHAIN"
         run rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
@@ -138,8 +148,21 @@ run_fuzz() {
         installed_cargo_fuzz=true
         cargo_command install --locked cargo-fuzz || return 1
     fi
-    local target status=0 code
-    for target in read_problem train predict; do
+    # The fuzz crate names the targets, so a new one runs without a change here.
+    local listed target targets status=0 code
+    if [[ $dry_run == true ]] && ! command -v cargo-fuzz >/dev/null 2>&1; then
+        printf 'Without cargo-fuzz the names are not known here. The run reads them from cargo fuzz list.\n'
+        listed=TARGET
+    else
+        listed=$(cargo fuzz list) || return 1
+    fi
+    mapfile -t targets <<< "$listed"
+    if [[ -z $listed ]]; then
+        printf 'cargo fuzz list names no target.\n' >&2
+        return 1
+    fi
+    printf 'Fuzz targets: %s\n' "${targets[*]}"
+    for target in "${targets[@]}"; do
         if cargo_command +"$FUZZ_TOOLCHAIN" fuzz run "$target" -- -max_total_time="$seconds"; then
             :
         else
@@ -155,7 +178,7 @@ run_fuzz() {
     fi
     if [[ -d "$repo_root/fuzz/artifacts" ]]; then
         local artifacts
-        artifacts=$(find "$repo_root/fuzz/artifacts" -type f -print)
+        artifacts=$(find "$repo_root/fuzz/artifacts" -type f -print) || return 1
         if [[ -n $artifacts ]]; then
             printf 'Fuzz artifacts:\n%s\n' "$artifacts"
             status=1
@@ -166,7 +189,7 @@ run_fuzz() {
 }
 
 run_mutants() {
-    check_tools
+    check_tools cargo-mutants cargo-nextest || return 1
     local shard code category count
     local counts=()
     for shard in "${shards[@]}"; do
@@ -197,23 +220,30 @@ run_mutants() {
 
 run_logged() {
     local check=$1
-    local log stamp log_status
+    local log stamp check_status tee_status=0
     stamp="$(date -u +%Y-%m-%dT%H-%M-%S)"
-    log="$repo_root/.jac/runs/liblinear-heavy-x3-$stamp/$check-$$.log"
+    log="$repo_root/target/heavy-checks/$stamp/$check-$$.log"
     printf 'Log: %s\n' "$log"
     if [[ $dry_run == true ]]; then
         "run_$check"
         return 0
     fi
     mkdir -p -- "$(dirname -- "$log")"
+    # The check runs in this shell, so the exit trap knows what it installed.
+    # Bash ignores set -e here: each check returns its own failures.
     set +e
     "run_$check" > >(tee "$log") 2>&1
-    log_status=$?
+    check_status=$?
+    wait "$!" || tee_status=$?
     set -e
-    if [[ $log_status -ne 0 ]]; then
+    if [[ $tee_status -ne 0 ]]; then
+        printf 'Could not write the log %s.\n' "$log" >&2
+        check_status=1
+    fi
+    if [[ $check_status -ne 0 ]]; then
         printf 'RESULT: FAIL\n'
     fi
-    return "$log_status"
+    return "$check_status"
 }
 
 case "$mode" in

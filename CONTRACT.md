@@ -891,4 +891,4 @@ No speed claim is made.
 
 ## Hand-run checks
 
-Run the heavy checks by hand. Fuzzing feeds bytes to the case reader, the LIBSVM reader and the model file reader, to training and to prediction. Proofs check the weight index bounds, the random stream indices and one feature index rule. Miri runs the determinism test and the random and BLAS tests. Mutation checks that the tests reject a changed solver. These checks do not run on every change.
+Run the heavy checks by hand: fuzzing and mutation with `scripts/heavy_x3.sh` on our own machine (see [docs/HEAVY_CHECKS.md](https://github.com/machine-made/liblinear-rs/blob/main/docs/HEAVY_CHECKS.md)), proofs and Miri with the workflow `heavy.yml`. Fuzzing feeds bytes to the case reader, the LIBSVM reader and the model file reader, to training and to prediction. Proofs check the weight index bounds, the random stream indices and one feature index rule. Miri runs the determinism test and the random and BLAS tests. Mutation checks that the tests reject a changed solver. These checks do not run on every change.

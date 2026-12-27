@@ -1,17 +1,43 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # Heavy checks
 
-Run from the repository root on x3, in a clean copy of the branch:
+Fuzzing and the mutation checks take hours, so we run them by hand on our own
+machine. Run them from the repository root, in a clean clone:
 
 ```sh
-flock "${HEAVY_LOCK:-~/.heavy.lock}" bash scripts/heavy_x3.sh fuzz 300
-flock "${HEAVY_LOCK:-~/.heavy.lock}" bash scripts/heavy_x3.sh mutants
+bash scripts/heavy_x3.sh fuzz 300   # seconds for each target
+bash scripts/heavy_x3.sh mutants    # all eight shards; "mutants 3" runs one
+bash scripts/heavy_x3.sh all        # both, one after the other
 ```
 
-The script prints the log path it uses. Fuzzing runs `read_problem`, `train`, and `predict` in sequence for 300 seconds each. `RESULT: OK` means all three passed and `fuzz/artifacts/` holds no files. The script removes the nightly toolchain and `cargo-fuzz` it installed when the run ends. Check `rustup toolchain list` for stable only after the run.
+`--dry-run` prints the commands and installs and runs nothing.
 
-Mutation runs all eight shards in sequence with `--timeout 300`. Each shard prints counts for caught, missed, unviable, and timed-out mutants, followed by the missed mutant names. `RESULT: DONE` means every shard finished. The script exits 0 after that line; missed mutants and timeouts are findings to review, not a failed run. The final shard output remains in `mutants.out/`; all shard summaries remain in the log.
+## Fuzzing
 
-The script prints logs to the terminal and saves them in a timestamped directory. Use `mutants 0` through `mutants 7` to run one shard. Add `--dry-run` to see commands without installing tools or running checks. Cargo commands run under `jobscope` and `nice`, with `OMP_NUM_THREADS=2`, `RAYON_NUM_THREADS=2`, and `CARGO_BUILD_JOBS=2`.
+The script runs each target that `cargo fuzz list` names, one after the other.
+It needs `rustup`. It installs `cargo-fuzz` and the nightly compiler named in
+`.github/workflows/heavy.yml` if they are missing, and removes at the end what
+it installed.
 
-Kani and Miri remain in `.github/workflows/heavy.yml` for manual Actions runs.
+`RESULT: OK` means that all targets passed and that `fuzz/artifacts/` holds no
+file.
+
+The fuzzer adds its new inputs to `fuzz/corpus/`. Do not commit them by accident.
+
+## Mutation checks
+
+The script needs `cargo-mutants` and `cargo-nextest`. Each mutant gets 300
+seconds. Each shard prints the count of caught, missed, unviable and timed-out
+mutants and the names of the missed ones.
+
+`RESULT: DONE` means that every shard finished. Missed mutants and timeouts are
+findings to review, so `mutants` still exits with 0. `all` exits with 1 if one
+of the two checks failed, also after a `RESULT: DONE`.
+
+## Logs
+
+The script prints the path of its log, a file in `target/heavy-checks/`.
+`mutants.out/` holds the output of the last shard only; the log holds the
+summary of each one. Each command runs at low priority with two threads.
+
+Kani and Miri stay in the workflow `heavy.yml`, which is also started by hand.
