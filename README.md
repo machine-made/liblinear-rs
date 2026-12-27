@@ -220,10 +220,11 @@ are not in the published crate):
 python3 scripts/check_reference.py
 python3 scripts/check_reference.py --self-test
 python3 scripts/check_interface.py
+bash scripts/freeze_models.sh --check
 ```
 
-`check_interface.py` also needs g++. It builds the C source three times, once
-with the address and undefined-behaviour sanitizers.
+`check_interface.py` and `freeze_models.sh` also need g++. Each builds the C
+source three times, once with the address and undefined-behaviour sanitizers.
 
 `python3 scripts/compare_commands.py --seed 1` compares the Rust commands with
 the C commands on 400 new random data sets. Another seed makes other data.

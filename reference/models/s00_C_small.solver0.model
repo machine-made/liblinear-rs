@@ -1,0 +1,9 @@
+solver_type L2R_LR
+nr_class 2
+label 1 -1
+nr_feature 3
+bias -1
+w
+1.9999983723919623e-06 
+2.4999979746774456e-07 
+-2.999997571937932e-07 

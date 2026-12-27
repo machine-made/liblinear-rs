@@ -133,7 +133,7 @@ result in `reference/interface` that a test compares.
 | `find_parameters` | `find_parameters` | C, p and score by bits; the printed steps by bytes |
 | `predict_values`, `predict` | `Model::decision_values`, `Model::predict` | By bits |
 | `predict_probability` | `Model::predict_probability` | By bits |
-| `save_model`, `load_model` | `Model::save`, `Model::load`, `Model::to_text`, `Model::from_text` | File bytes |
+| `save_model`, `load_model` | `Model::save`, `Model::load`, `Model::to_text`, `Model::from_text` | File bytes, 159 corpus runs and 50 more |
 | `get_nr_feature`, `get_nr_class`, `get_labels` | Fields `nr_feature`, `nr_class`, `labels` | Through the model file |
 | `get_decfun_coef`, `get_decfun_bias` | `Model::coefficient`, `Model::intercept` | By bits; `None` where C returns 0 for a missing entry |
 | `get_decfun_rho` | Field `rho` | By bits |

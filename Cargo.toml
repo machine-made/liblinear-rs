@@ -29,6 +29,7 @@ include = [
     "!reference/corpus/**",
     "!reference/driver/**",
     "!reference/golden/**",
+    "!reference/models/**",
     "!reference/parity/**",
     "!reference/perf/**",
     "!reference/real_data_manifest.json",
@@ -79,6 +80,10 @@ path = "tests/problem.rs"
 [[test]]
 name = "interface"
 path = "tests/interface.rs"
+
+[[test]]
+name = "model_io"
+path = "tests/model_io.rs"
 
 [[test]]
 name = "row_weights"

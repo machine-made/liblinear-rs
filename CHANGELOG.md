@@ -21,6 +21,7 @@
 - Solver 4 keeps the sums of up to four classes in registers and trains faster. The result bits stay the same
 - Lowered the minimum Rust version from 1.99.1 to 1.88
 - Added saved C results for all these calls in `reference/interface`, and a script that makes them again with three builds, one with sanitizers
+- Added the C model files for all 159 case and solver pairs of the reference corpus, with a script that makes them again and a test that requires equal bytes in both directions
 - Added a comparison of training time, prediction time and peak memory with LIBLINEAR 2.50 on 20 real dataset and solver pairs
 - Fixed the reference check for the finished port; limited the crate package to library sources, benches, examples and release documents, excluding reference data and tests
 ## 0.0.1
