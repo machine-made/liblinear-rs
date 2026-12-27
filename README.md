@@ -243,8 +243,8 @@ the C commands on 400 new random data sets. Another seed makes other data.
 `bash scripts/freeze_reference.sh` replaces the saved reference files. See
 [reference/BUILD.md](reference/BUILD.md) for the build record and
 [vendor/liblinear/PROVENANCE.md](vendor/liblinear/PROVENANCE.md) for the
-source record. Proofs and Miri (workflow `heavy.yml`) and fuzzing and mutation
-runs ([docs/HEAVY_CHECKS.md](docs/HEAVY_CHECKS.md)) are started by hand; see
+source record. We start proofs and Miri (workflow `heavy.yml`) and fuzzing and
+mutation runs ([docs/HEAVY_CHECKS.md](docs/HEAVY_CHECKS.md)) by hand; see
 "Hand-run checks" in [CONTRACT.md](CONTRACT.md).
 
 ## Contributing and security
