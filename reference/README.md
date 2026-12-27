@@ -98,4 +98,5 @@ same file when it is saved again.
 `small/` holds 35 small data sets in the format of `corpus/`. We made them with
 a random generator and kept those that make a planted error in a solver visible.
 A file `CASE.init` holds the start weights of that case, one on each line. The
-C model files are in `small_models/`, from the same script and driver.
+C model files are in `small_models/`, from the same script and driver, and are
+joined in the same way.

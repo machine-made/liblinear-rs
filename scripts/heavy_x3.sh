@@ -247,7 +247,7 @@ run_logged() {
     log="$repo_root/target/heavy-checks/$stamp/$check-$$.log"
     printf 'Log: %s\n' "$log"
     if [[ $dry_run == true ]]; then
-        "run_$check"
+        "run_$check" || return $?
         return 0
     fi
     mkdir -p -- "$(dirname -- "$log")"

@@ -1,0 +1,80 @@
+== s21_1.solver21.model
+solver_type ONECLASS_SVM
+nr_class 2
+nr_feature 1
+bias -1
+rho 1.5
+w
+1.5 
+== s21_2.solver21.model
+solver_type ONECLASS_SVM
+nr_class 2
+nr_feature 2
+bias -1
+rho 2.1924723148103453e-10
+w
+-7.6736535181698429e-10 
+7.6736531018362086e-10 
+== s21_3.solver21.model
+solver_type ONECLASS_SVM
+nr_class 2
+nr_feature 5
+bias -1
+rho 6225.8820255824485
+w
+97.282288610935197 
+97.282288610935197 
+97.270845556259161 
+97.281695079803455 
+97.282882142066953 
+== s21_4.solver21.model
+solver_type ONECLASS_SVM
+nr_class 2
+nr_feature 2
+bias -1
+rho 1
+w
+-1.0000000000000002 
+1 
+== s21_5.solver21.model
+solver_type ONECLASS_SVM
+nr_class 2
+nr_feature 4
+bias -1
+rho 2.8980727870895413e-07
+w
+-1.4118208122524829e-05 
+-9.9241550011309152e-08 
+-5.8457663489310928e-06 
+0 
+== s21_6.solver21.model
+solver_type ONECLASS_SVM
+nr_class 2
+nr_feature 5
+bias -1
+rho 0
+w
+-0.00047887000000004787 
+1.6653345369377348e-16 
+0.0003023800000000465 
+-0.00047887000000002011 
+0 
+== s21_7.solver21.model
+solver_type ONECLASS_SVM
+nr_class 2
+nr_feature 1
+bias -1
+rho 0
+w
+0 
+== s21_8.solver21.model
+solver_type ONECLASS_SVM
+nr_class 2
+nr_feature 4
+bias -1
+rho 0.0085157353140205162
+w
+3.0493579716438896e-05 
+-4.6939591014501464e-06 
+1.814993730603657e-06 
+5.4449811918109574e-06 

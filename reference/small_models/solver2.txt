@@ -1,3 +1,13 @@
+== s02_1.solver2.model
+solver_type L2R_L2LOSS_SVC
+nr_class 1
+label -1
+nr_feature 1
+bias 1
+w
+1.3877787807814457e-17 
+1 
+== s02_2.solver2.model
 solver_type L2R_L2LOSS_SVC
 nr_class 3
 label 3 0 2
@@ -10,3 +20,22 @@ w
 -0.0025288745467910564 0.005137705201659023 -0.0024957546369623823 
 -0.0028910871360679023 0.0001649220694250274 0.00026941024502767581 
 -3.0724520540148048 1.1182160625685493 -1.0445222229004854 
+== s02_3.solver2.model
+solver_type L2R_L2LOSS_SVC
+nr_class 1
+label 1
+nr_feature 1
+bias 0
+w
+0 
+0 
+== s02_4.solver2.model
+solver_type L2R_L2LOSS_SVC
+nr_class 2
+label 1 2
+nr_feature 2
+bias 1
+w
+1.0344827586206897 
+0.62068965517241381 
+-0.31034482758620691 

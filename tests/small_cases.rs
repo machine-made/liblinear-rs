@@ -10,6 +10,8 @@
     reason = "Tests read known files and saved results"
 )]
 
+mod support;
+
 use liblinear::{Feature, Parameter, Problem, SolverType, read_problem, train};
 use std::{
     collections::BTreeSet,
@@ -33,12 +35,12 @@ fn files(folder: &str, ending: &str) -> Vec<PathBuf> {
 #[test]
 fn small_edge_cases_give_the_model_files_of_c() {
     let cases = files("small", "txt");
-    let models = files("small_models", "model");
+    let mut models = support::c_models("small_models");
     assert_eq!(cases.len(), 35);
     assert_eq!(models.len(), 35);
     let mut solvers = BTreeSet::new();
     let mut starts = 0;
-    for (case, model) in cases.iter().zip(&models) {
+    for case in &cases {
         let problem = read_problem(case).unwrap();
         let mut parameter = problem.parameter.clone();
         let start = case.with_extension("init");
@@ -49,16 +51,9 @@ fn small_edge_cases_give_the_model_files_of_c() {
         }
         let stem = case.file_stem().unwrap().to_str().unwrap();
         let solver = parameter.solver_type as i32;
-        assert_eq!(
-            model.file_name().unwrap().to_str().unwrap(),
-            format!("{stem}.solver{solver}.model")
-        );
+        let model = models.remove(&format!("{stem}.solver{solver}.model"));
         let fitted = train(&problem, &parameter).unwrap();
-        assert_eq!(
-            fitted.to_text().unwrap(),
-            fs::read_to_string(model).unwrap(),
-            "{stem}"
-        );
+        assert_eq!(fitted.to_text().unwrap(), model.unwrap(), "{stem}");
         solvers.insert(solver);
     }
     assert_eq!(files("small", "init").len(), starts);

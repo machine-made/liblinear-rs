@@ -12,6 +12,8 @@
     reason = "Tests read known files and saved results"
 )]
 
+mod support;
+
 use liblinear::{Model, Parameter, read_problem, train};
 use serde_json::{Value, json};
 use std::{
@@ -32,24 +34,6 @@ fn files(folder: &str) -> Vec<PathBuf> {
         .collect();
     paths.sort();
     paths
-}
-
-/// The C model files by name. A line `== NAME` stands before the bytes of each.
-fn c_models() -> BTreeMap<String, String> {
-    let mut models = BTreeMap::new();
-    for path in files("models") {
-        let mut name = String::new();
-        for line in fs::read_to_string(path).unwrap().split_inclusive('\n') {
-            if let Some(next) = line.strip_prefix("== ") {
-                next.trim_end().clone_into(&mut name);
-                let earlier = models.insert(name.clone(), String::new());
-                assert!(earlier.is_none(), "{name}");
-            } else {
-                models.get_mut(&name).unwrap().push_str(line);
-            }
-        }
-    }
-    models
 }
 
 fn sha256(path: &Path) -> String {
@@ -92,11 +76,12 @@ fn compare_loaded(loaded: &Model, run: &Value, name: &str) {
 
 #[test]
 fn model_files_match_c_for_every_reference_case() {
-    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("model-io");
+    let scratch =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("model-io-{}", std::process::id()));
     fs::create_dir_all(&scratch).unwrap();
     let c_path = scratch.join("c-model");
-    let scratch = scratch.join("model");
-    let mut c_models = c_models();
+    let rust_path = scratch.join("model");
+    let mut c_models = support::c_models("models");
     let mut solvers = BTreeMap::new();
     let mut runs = Vec::new();
     let cases = files("corpus");
@@ -120,8 +105,8 @@ fn model_files_match_c_for_every_reference_case() {
             // Rust writes the bytes of C.
             let model = train(&problem, &parameter).unwrap();
             assert_eq!(model.to_text().unwrap(), c_file, "{name}");
-            model.save(&scratch).unwrap();
-            assert_eq!(fs::read_to_string(&scratch).unwrap(), c_file, "{name}");
+            model.save(&rust_path).unwrap();
+            assert_eq!(fs::read_to_string(&rust_path).unwrap(), c_file, "{name}");
 
             // Rust reads the file of C.
             let loaded = Model::load(&c_path).unwrap();
@@ -154,6 +139,7 @@ fn model_files_match_c_for_every_reference_case() {
     assert_eq!(cases.len(), 158);
     assert_eq!(runs.len(), 159);
     assert_eq!(solvers.len(), 12);
+    fs::remove_dir_all(scratch).unwrap();
     assert!(c_models.is_empty(), "no case for {:?}", c_models.keys());
 
     // One line for each run keeps a change easy to read.

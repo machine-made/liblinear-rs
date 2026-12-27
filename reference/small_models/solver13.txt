@@ -1,0 +1,38 @@
+== s13_1.solver13.model
+solver_type L2R_L1LOSS_SVR_DUAL
+nr_class 2
+nr_feature 2
+bias -1
+w
+-3.0517578125e-05 
+3.0517578125e-05 
+== s13_2.solver13.model
+solver_type L2R_L1LOSS_SVR_DUAL
+nr_class 2
+nr_feature 3
+bias 1
+w
+0 
+0 
+0.99999999953433871 
+0.5 
+== s13_3.solver13.model
+solver_type L2R_L1LOSS_SVR_DUAL
+nr_class 2
+nr_feature 4
+bias 0.5
+w
+0 
+-1.8086944664466393 
+0.40000000000000002 
+0 
+2.8295666402640327 
+== s13_4.solver13.model
+solver_type L2R_L1LOSS_SVR_DUAL
+nr_class 2
+nr_feature 2
+bias 1
+w
+0.16666666666666644 
+0.16666666666666644 
+0.16666666666666644 

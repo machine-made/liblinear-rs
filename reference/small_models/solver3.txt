@@ -1,3 +1,4 @@
+== s03_1.solver3.model
 solver_type L2R_L1LOSS_SVC_DUAL
 nr_class 3
 label 4 3 1
