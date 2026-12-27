@@ -77,7 +77,7 @@ for folder in "${folders[@]}"; do
 done
 for folder in "${folders[@]}"; do
     saved="$repo/reference/$folder"
-    if [[ ! -e "$saved" ]]; then
+    if [[ -z "$mode" && ! -e "$saved" ]]; then
         # Copy first and rename then, so that a stopped run leaves no half folder.
         # The rename fails if another run was faster.
         new=$(mktemp -d "$repo/reference/.new_models.XXXXXX")
@@ -85,9 +85,8 @@ for folder in "${folders[@]}"; do
         mv -T "$new/$folder" "$saved"
         rmdir "$new"
         new=
-    else
-        diff -rq "$saved" "$work/O2/$folder"
     fi
+    diff -rq "$saved" "$work/O2/$folder"
     count=$(cat "$work/O2/$folder"/*.txt | grep -c '^== ')
     echo "$count model files equal in builds O0, O2 and sanitizer and in reference/$folder"
 done

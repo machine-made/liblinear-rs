@@ -48,9 +48,11 @@ std::vector<double> read_start_weights(std::string path) {
 // C train reads one start weight for each model weight and does not check the
 // count. Only solvers 0, 2 and 11 take them.
 size_t start_weight_count(const Case& c, int solver) {
+    const size_t rows = c.features + (c.bias >= 0 ? 1 : 0);
+    // The targets of a regression need not fit into an int.
+    if (solver == L2R_L2LOSS_SVR) return rows;
     const size_t classes = std::set<int>(c.labels.begin(), c.labels.end()).size();
-    const size_t columns = solver == L2R_L2LOSS_SVR || classes == 2 ? 1 : classes;
-    return (c.features + (c.bias >= 0 ? 1 : 0)) * columns;
+    return classes == 2 ? rows : rows * classes;
 }
 
 void save_run(Case& c, int solver, const std::string& path) {

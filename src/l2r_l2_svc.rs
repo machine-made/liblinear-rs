@@ -367,8 +367,8 @@ mod tests {
     use crate::Feature;
     use proptest::prelude::*;
 
-    /// The two C loops, with one lookup for each feature.
-    fn as_in_c(w: &[f64], row: &[Feature], a: f64) -> Option<(f64, Vec<f64>)> {
+    /// The two loops of the C source, with one lookup for each feature.
+    fn plain_loops(w: &[f64], row: &[Feature], a: f64) -> Option<(f64, Vec<f64>)> {
         let (mut dot, mut out) = (0.0, w.to_vec());
         for feature in row {
             let index = feature.index.checked_sub(1)?;
@@ -381,7 +381,7 @@ mod tests {
     proptest! {
         /// Rows without gaps, with gaps at any place, and empty rows.
         #[test]
-        fn rows_with_and_without_gaps_give_the_bits_of_c(
+        fn rows_with_and_without_gaps_give_the_bits_of_plain_loops(
             w in prop::collection::vec(-1.0e3_f64..1.0e3, 1..40),
             values in prop::collection::vec(-1.0e3_f64..1.0e3, 40),
             left_out in prop::collection::btree_set(0_usize..40, 0..4),
@@ -395,7 +395,7 @@ mod tests {
                 .filter(|(index, _)| !left_out.contains(index))
                 .map(|(index, value)| Feature { index, value })
                 .collect();
-            let expected = as_in_c(&w, &row, a);
+            let expected = plain_loops(&w, &row, a);
             let dot = sparse_dot(&w, &row);
             let mut out = w.clone();
             sparse_axpy(a, &row, &mut out);
