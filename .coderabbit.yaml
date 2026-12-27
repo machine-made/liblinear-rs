@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# CodeRabbit skips lock files by default. This exact pattern switches off only
-# that default. Every other file stays in the review.
+# Cargo.lock decides which code of other projects is built here, so a change to it
+# needs a review. CodeRabbit skips lock files by default. This exact pattern
+# switches off only that default. Every other file stays in the review.
 # https://docs.coderabbit.ai/pr-reviews/which-files
 inheritance: true
 reviews:
