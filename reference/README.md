@@ -85,7 +85,9 @@ The driver calls `srand(1)` before each call.
 ## Model files
 
 `models/` holds the file that C `save_model` writes for each case and solver
-of `corpus/`: 159 files from 158 cases, named `CASE.solverN.model`.
+of `corpus/`: 159 model files from 158 cases. They are joined into one file for
+each solver, `solverN.txt`, so that a change to them stays small enough to
+review. A line `== CASE.solverN.model` stands before the unchanged bytes of each.
 `bash scripts/freeze_models.sh` writes them with `driver/model_driver.cpp`, only
 if the folder does not exist. With `--check`, the script makes them again and
 compares the bytes with the saved files. Both modes require equal files from

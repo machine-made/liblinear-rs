@@ -1,8 +1,0 @@
-solver_type L2R_L2LOSS_SVR
-nr_class 2
-nr_feature 3
-bias -1
-w
-0.9226663652756244 
-0.086177370460730096 
-0.2443832835235058 

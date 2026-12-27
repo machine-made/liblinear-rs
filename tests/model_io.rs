@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Compare model files with those of C for every case of the reference corpus.
 //!
-//! `reference/models` holds the C files. `scripts/freeze_models.sh` makes them
-//! from the unchanged source. The test writes `reference/parity/model_io.json`.
+//! `reference/models` holds the C files, joined into one file for each solver.
+//! `scripts/freeze_models.sh` makes them from the unchanged source. The test writes `reference/parity/model_io.json`.
 #![expect(
     clippy::indexing_slicing,
     reason = "Tests read known JSON fields and saved rows"
@@ -15,7 +15,7 @@
 use liblinear::{Model, Parameter, read_problem, train};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -32,6 +32,24 @@ fn files(folder: &str) -> Vec<PathBuf> {
         .collect();
     paths.sort();
     paths
+}
+
+/// The C model files by name. A line `== NAME` stands before the bytes of each.
+fn c_models() -> BTreeMap<String, String> {
+    let mut models = BTreeMap::new();
+    for path in files("models") {
+        let mut name = String::new();
+        for line in fs::read_to_string(path).unwrap().split_inclusive('\n') {
+            if let Some(next) = line.strip_prefix("== ") {
+                next.trim_end().clone_into(&mut name);
+                let earlier = models.insert(name.clone(), String::new());
+                assert!(earlier.is_none(), "{name}");
+            } else {
+                models.get_mut(&name).unwrap().push_str(line);
+            }
+        }
+    }
+    models
 }
 
 fn sha256(path: &Path) -> String {
@@ -76,8 +94,9 @@ fn compare_loaded(loaded: &Model, run: &Value, name: &str) {
 fn model_files_match_c_for_every_reference_case() {
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("model-io");
     fs::create_dir_all(&scratch).unwrap();
+    let c_path = scratch.join("c-model");
     let scratch = scratch.join("model");
-    let mut expected_files = BTreeSet::new();
+    let mut c_models = c_models();
     let mut solvers = BTreeMap::new();
     let mut runs = Vec::new();
     let cases = files("corpus");
@@ -91,8 +110,8 @@ fn model_files_match_c_for_every_reference_case() {
         for (&solver_type, run) in problem.solvers.iter().zip(golden) {
             let solver = solver_type as i32;
             let name = format!("{stem}.solver{solver}.model");
-            let path = reference().join("models").join(&name);
-            let c_file = fs::read_to_string(&path).unwrap();
+            let c_file = c_models.remove(&name).unwrap();
+            fs::write(&c_path, &c_file).unwrap();
             let parameter = Parameter {
                 solver_type,
                 ..problem.parameter.clone()
@@ -105,7 +124,7 @@ fn model_files_match_c_for_every_reference_case() {
             assert_eq!(fs::read_to_string(&scratch).unwrap(), c_file, "{name}");
 
             // Rust reads the file of C.
-            let loaded = Model::load(&path).unwrap();
+            let loaded = Model::load(&c_path).unwrap();
             compare_loaded(&loaded, run, &name);
             assert_eq!(loaded.to_text().unwrap(), c_file, "{name}");
             assert_eq!(
@@ -128,15 +147,14 @@ fn model_files_match_c_for_every_reference_case() {
             *solvers.entry(solver).or_insert(0) += 1;
             runs.push(
                 json!({"case": stem, "solver": solver, "bytes": c_file.len(),
-                "sha256": sha256(&path), "equal": true}),
+                "sha256": sha256(&c_path), "equal": true}),
             );
-            expected_files.insert(path);
         }
     }
     assert_eq!(cases.len(), 158);
     assert_eq!(runs.len(), 159);
     assert_eq!(solvers.len(), 12);
-    assert_eq!(files("models"), Vec::from_iter(expected_files));
+    assert!(c_models.is_empty(), "no case for {:?}", c_models.keys());
 
     // One line for each run keeps a change easy to read.
     let lines: Vec<_> = runs.iter().map(|run| format!("    {run}")).collect();

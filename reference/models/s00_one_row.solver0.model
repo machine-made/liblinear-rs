@@ -1,9 +1,0 @@
-solver_type L2R_LR
-nr_class 1
-label 1
-nr_feature 3
-bias -1
-w
-0.37807182941419171 
-0.18903595539225568 
--0.075614291480467027 

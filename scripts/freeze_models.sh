@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Run with bash. Save the C model file of each case and solver in
-# reference/corpus. The files go to reference/models.
+# reference/corpus. reference/models has one file for each solver. In it, the
+# line "== NAME" stands before the unchanged bytes of the model file NAME.
 #
 #   bash scripts/freeze_models.sh           write the files, only if there are none
 #   bash scripts/freeze_models.sh --check   make them again and compare the bytes
@@ -31,8 +32,8 @@ trap 'rm -rf "$work"' EXIT
 make_files() {
     local name=$1
     shift
-    local case_file
-    mkdir "$work/$name"
+    local case_file model solver
+    mkdir "$work/$name" "$work/single_$name"
     g++ -std=c++11 "$@" -I"$repo/vendor/liblinear" \
         "$repo/reference/driver/model_driver.cpp" \
         "$repo/vendor/liblinear/linear.cpp" \
@@ -40,7 +41,15 @@ make_files() {
         "$repo/vendor/liblinear/blas/"{daxpy,ddot,dnrm2,dscal}.c \
         -o "$work/driver_$name"
     for case_file in "$repo"/reference/corpus/*.txt; do
-        "$work/driver_$name" "$case_file" "$work/$name/$(basename "$case_file" .txt)"
+        "$work/driver_$name" "$case_file" "$work/single_$name/$(basename "$case_file" .txt)"
+    done
+    for model in "$work/single_$name"/*.model; do
+        solver=${model%.model}
+        solver=${solver##*.solver}
+        {
+            echo "== $(basename "$model")"
+            cat "$model"
+        } >>"$work/$name/solver$solver.txt"
     done
 }
 
@@ -53,5 +62,5 @@ if [[ -z "$mode" ]]; then
     cp -r "$work/O2" "$saved"
 fi
 diff -rq "$saved" "$work/O2"
-files=("$saved"/*.model)
-echo "${#files[@]} model files equal in builds O0, O2 and sanitizer and in reference/models"
+count=$(cat "$saved"/*.txt | grep -c '^== ')
+echo "$count model files equal in builds O0, O2 and sanitizer and in reference/models"
