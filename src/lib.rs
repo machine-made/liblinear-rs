@@ -117,7 +117,7 @@ pub use select::{
     ParameterSearch, SearchPath, SearchStep, cross_validation, cross_validation_with_row_weights,
     cross_validation_with_threads, find_parameters, find_parameters_with_threads,
 };
-pub use train::{train, train_with_row_weights};
+pub use train::{train, train_with_row_weights, train_without_scores};
 
 #[cfg(test)]
 pub(crate) use train::{

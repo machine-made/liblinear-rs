@@ -7,7 +7,13 @@
 //! assert_eq!(feature.index, 1);
 //! ```
 
-use std::{collections::BTreeMap, fs, path::Path, str::FromStr};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{BufRead, BufReader},
+    path::Path,
+    str::FromStr,
+};
 
 use crate::{Error, Parameter, SolverType};
 
@@ -203,25 +209,26 @@ impl Problem {
 /// # Ok::<(), liblinear::Error>(())
 /// ```
 pub fn read_problem(path: impl AsRef<Path>) -> Result<Problem, Error> {
-    parse_problem(&fs::read_to_string(path)?)
+    parse_problem(BufReader::new(File::open(path)?))
 }
 
-type Header<'a> = BTreeMap<&'a str, (usize, Vec<&'a str>)>;
+type Header = BTreeMap<String, (usize, Vec<String>)>;
 
-fn parse_problem(text: &str) -> Result<Problem, Error> {
-    let mut lines = text.lines().enumerate();
+/// Read the lines up to `data`. Return the header and the last line number.
+fn read_header(input: &mut impl BufRead) -> Result<(Header, usize), Error> {
     let mut header = Header::new();
-    let mut has_data = false;
-    for (offset, line) in lines.by_ref() {
+    let mut text = String::new();
+    let mut line_number = 0;
+    while input.read_line(&mut text)? != 0 {
+        line_number = next_line(line_number)?;
+        let line = std::mem::take(&mut text);
         let mut fields = line.split_whitespace();
         let Some(key) = fields.next() else { continue };
-        let line_number = next_line(offset)?;
         if key == "data" {
             if fields.next().is_some() {
                 return Err(Error::input(line_number, "Put data on a line by itself."));
             }
-            has_data = true;
-            break;
+            return Ok((header, line_number));
         }
         if !matches!(
             key,
@@ -242,18 +249,24 @@ fn parse_problem(text: &str) -> Result<Problem, Error> {
             ));
         }
         if header
-            .insert(key, (line_number, fields.collect()))
+            .insert(
+                key.to_owned(),
+                (line_number, fields.map(str::to_owned).collect()),
+            )
             .is_some()
         {
             return Err(Error::input(line_number, "Remove the repeated header key."));
         }
     }
-    if !has_data {
-        return Err(Error::input(
-            0,
-            "Add the header and a data line before the rows.",
-        ));
-    }
+    Err(Error::input(
+        0,
+        "Add the header and a data line before the rows.",
+    ))
+}
+
+/// Read one line at a time, so that the text is never in memory as a whole.
+fn parse_problem(mut input: impl BufRead) -> Result<Problem, Error> {
+    let (header, mut line_number) = read_header(&mut input)?;
     let (line, values) = field(&header, "solvers")?;
     let solvers: Vec<SolverType> = values
         .iter()
@@ -287,13 +300,15 @@ fn parse_problem(text: &str) -> Result<Problem, Error> {
     };
     let mut labels = Vec::new();
     let mut rows = Vec::new();
-    for (offset, line) in lines {
-        if line.trim().is_empty() {
-            continue;
+    let mut text = String::new();
+    while input.read_line(&mut text)? != 0 {
+        line_number = next_line(line_number)?;
+        if !text.trim().is_empty() {
+            let (label, row) = read_row(&text, line_number, nr_feature, bias)?;
+            labels.push(label);
+            rows.push(row);
         }
-        let (label, row) = read_row(line, next_line(offset)?, nr_feature, bias)?;
-        labels.push(label);
-        rows.push(row);
+        text.clear();
     }
     if rows.len() != expected_rows {
         return Err(Error::input(
@@ -317,14 +332,14 @@ pub(crate) fn next_line(offset: usize) -> Result<usize, Error> {
         .ok_or_else(|| Error::input(0, "The line number overflowed. Use a shorter file."))
 }
 
-fn field<'a>(header: &'a Header<'a>, key: &str) -> Result<(usize, &'a [&'a str]), Error> {
+fn field<'a>(header: &'a Header, key: &str) -> Result<(usize, &'a [String]), Error> {
     header
         .get(key)
         .map(|(line, values)| (*line, values.as_slice()))
         .ok_or_else(|| Error::input(0, "Add all required header fields from the case format."))
 }
 
-fn single<'a>(header: &'a Header<'a>, key: &str) -> Result<(usize, &'a str), Error> {
+fn single<'a>(header: &'a Header, key: &str) -> Result<(usize, &'a str), Error> {
     let (line, values) = field(header, key)?;
     match values {
         [value] => Ok((line, value)),
@@ -345,12 +360,12 @@ pub(crate) fn finite(text: &str, line: usize) -> Result<f64, Error> {
     Ok(value)
 }
 
-fn scalar(header: &Header<'_>, key: &str) -> Result<f64, Error> {
+fn scalar(header: &Header, key: &str) -> Result<f64, Error> {
     let (line, value) = single(header, key)?;
     finite(value, line)
 }
 
-fn count(header: &Header<'_>, key: &str) -> Result<usize, Error> {
+fn count(header: &Header, key: &str) -> Result<usize, Error> {
     let (line, value) = single(header, key)?;
     let value: usize = number(value, line)?;
     if value == 0 || value >= i32::MAX as usize {
@@ -359,7 +374,7 @@ fn count(header: &Header<'_>, key: &str) -> Result<usize, Error> {
     Ok(value)
 }
 
-fn weights(header: &Header<'_>) -> Result<Vec<(i32, f64)>, Error> {
+fn weights(header: &Header) -> Result<Vec<(i32, f64)>, Error> {
     let (line, values) = field(header, "weights")?;
     let Some((size, pairs)) = values.split_first() else {
         return Err(Error::input(
@@ -379,8 +394,8 @@ fn weights(header: &Header<'_>) -> Result<Vec<(i32, f64)>, Error> {
         .0
         .iter()
         .map(|pair| {
-            let label = number(pair[0], line)?;
-            let weight = finite(pair[1], line)?;
+            let label = number(&pair[0], line)?;
+            let weight = finite(&pair[1], line)?;
             if weight <= 0.0 {
                 return Err(Error::input(
                     line,
@@ -426,5 +441,6 @@ fn read_row(
             value: bias,
         });
     }
+    row.shrink_to_fit();
     Ok((label, row))
 }

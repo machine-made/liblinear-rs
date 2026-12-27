@@ -19,6 +19,9 @@
 - Solver 4 looks up the weights of one feature once
 - Solvers 1, 3, 7, 12 and 13 keep the values of a row together and train faster. The result bits stay the same
 - Solver 4 keeps the sums of up to four classes in registers and trains faster. The result bits stay the same
+- Added `train_without_scores`: the same model as `train`, without the decision values and predictions of the training rows. C leaves them out too. `liblinear-train` uses it
+- Training is faster on rows without gaps, such as those of a dense table: one check covers the whole row instead of one for each feature. The result bits stay the same
+- `read_problem` reads a case file line by line and keeps no spare space in the rows. It needs less memory. The solvers need the same as before
 - Lowered the minimum Rust version from 1.99.1 to 1.88
 - Added saved C results for all these calls in `reference/interface`, and a script that makes them again with three builds, one with sanitizers
 - Added a comparison of training time, prediction time and peak memory with LIBLINEAR 2.50 on 20 real dataset and solver pairs
