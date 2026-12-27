@@ -124,7 +124,8 @@ no new numeric shortcut is specified here.
 ## The C interface
 
 Each function of `linear.h` and its Rust call. "Compared" names the saved C
-result in `reference/interface` that a test compares.
+result that a test compares. The results are in `reference/interface`; the model
+files of the main corpus are in `reference/models`.
 
 | C | Rust | Compared |
 | --- | --- | --- |

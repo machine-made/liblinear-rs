@@ -14,8 +14,9 @@ Run one check at a time on a machine. The checks share `fuzz/`, `mutants.out/`
 and the installed tools. They build and run the code of the clone under your
 account, so check out only code that you trust.
 
-`--dry-run` prints the commands. It installs nothing and runs no check. It only
-asks `cargo fuzz list` for the names of the targets.
+`--dry-run` prints the commands. It installs nothing and runs no check. It asks
+`cargo fuzz list` for the names of the targets. If `cargo-fuzz` is not installed,
+it prints the commands once, with `TARGET` in place of the names.
 
 ## Fuzzing
 

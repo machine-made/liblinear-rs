@@ -94,6 +94,8 @@ installed_cargo_fuzz=false
 # Cargo finds cargo-fuzz in its own folder also when PATH does not name it.
 have_cargo_fuzz() {
     local installed
+    # Only a dry run gets here without cargo.
+    command -v cargo >/dev/null 2>&1 || return 1
     command -v cargo-fuzz >/dev/null 2>&1 && return 0
     installed=$(cargo install --list) || return 2
     grep -q '^cargo-fuzz v' <<< "$installed"
