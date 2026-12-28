@@ -12,8 +12,10 @@ git -C "$repo" archive "$commit" | tar -x -C "$work"
 # finds a package only by its name, so the old copy gets the new one. The code
 # of the old copy does not change, and its library name stays liblinear.
 if grep -qx 'name = "liblinear"' "$work/Cargo.toml" && ! grep -qx '\[lib\]' "$work/Cargo.toml"; then
-    sed -i '0,/^name = "liblinear"$/s//name = "rust-liblinear"/' "$work/Cargo.toml"
-    printf '\n[lib]\nname = "liblinear"\n' >> "$work/Cargo.toml"
+    awk '!done && $0 == "name = \"liblinear\"" { $0 = "name = \"rust-liblinear\""; done = 1 }
+        { print }
+        END { print "\n[lib]\nname = \"liblinear\"" }' "$work/Cargo.toml" > "$work/renamed.toml"
+    mv "$work/renamed.toml" "$work/Cargo.toml"
     echo "The older commit has the package name liblinear. Its copy is compared as rust-liblinear."
 fi
 cd "$repo"
