@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
+The first release on crates.io.
+
+- The crate is now called `rust-liblinear`, because another crate has the name `liblinear`. The library keeps the name `liblinear`, so `use liblinear::...` stays the same
 - Added a reader for LIBSVM data files: `read_libsvm`, `parse_libsvm`, and `Model::read_libsvm` for rows to score with a model
 - Added model files with the same bytes as C LIBLINEAR 2.50: `Model::save`, `Model::load`, `Model::to_text` and `Model::from_text`
 - Added `Model::predict_probability` for the logistic regression solvers 0, 6 and 7; a row with very small probabilities gets their ratios, where C returns NaN
@@ -22,7 +25,7 @@
 - Added `train_without_scores`: the same model as `train`, without the decision values and predictions of the training rows. C leaves them out too. `liblinear-train` uses it
 - Training is faster on rows without gaps, such as those of a dense table: one check covers the whole row instead of one for each feature. The result bits stay the same
 - `Model::predict` keeps the scores of one row at a time in memory, not those of all rows. The result bits stay the same
-- `read_problem` reads a case file line by line and gives back the spare space of the rows. It needs less memory. The solvers need the same as before
+- `read_problem` reads a case file line by line and asks for less spare space in the rows. It needs less memory. The solvers need the same as before
 - Lowered the minimum Rust version from 1.99.1 to 1.88
 - Added saved C results for all these calls in `reference/interface`, and a script that makes them again with three builds, one with sanitizers
 - Added the C model files for all 159 case and solver pairs of the reference corpus, with a script that makes them again and a test that requires equal bytes in both directions
@@ -30,6 +33,7 @@
 - Added a comparison of training time, prediction time and peak memory with LIBLINEAR 2.50 on 20 real dataset and solver pairs, measured again on 2026-12-27
 - Added `scripts/speed_commits.py`: it times commits against each other and against C
 - Fixed the reference check for the finished port; limited the crate package to library sources, benches, examples and release documents, excluding reference data and tests
+
 ## 0.0.1
 
 - Added a pure Rust port of LIBLINEAR 2.50 with no C code, no unsafe code and no optional feature

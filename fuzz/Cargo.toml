@@ -12,7 +12,7 @@ description = "Fuzz targets for the file readers, training and prediction"
 cargo-fuzz = true
 
 [dependencies]
-liblinear = { path = ".." }
+liblinear = { package = "rust-liblinear", path = ".." }
 # The fuzzer passes each input as a byte slice.
 libfuzzer-sys = "0.4"
 

@@ -50,7 +50,7 @@ std::vector<double> read_start_weights(std::string path) {
 size_t start_weight_count(const Case& c, int solver) {
     const size_t rows = c.features + (c.bias >= 0 ? 1 : 0);
     // The targets of a regression need not fit into an int.
-    if (solver == L2R_L2LOSS_SVR) return rows;
+    if (solver != L2R_LR && solver != L2R_L2LOSS_SVC) return rows;
     const size_t classes = std::set<int>(c.labels.begin(), c.labels.end()).size();
     return classes == 2 ? rows : rows * classes;
 }

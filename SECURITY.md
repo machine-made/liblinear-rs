@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-This project has no release yet. Security fixes go into the `main` branch.
+Security fixes go into the newest release on crates.io and into the `main` branch.
 
 ## Reporting a vulnerability
 
@@ -12,7 +12,7 @@ GitHub:
 
 Please include:
 
-- the `liblinear-rs` version or commit,
+- the `rust-liblinear` version or the commit,
 - the input that causes the problem,
 - the command or API call you ran, and what happened.
 
