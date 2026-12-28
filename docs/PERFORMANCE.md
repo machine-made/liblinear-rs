@@ -153,10 +153,10 @@ The geometric means over these 18 pairs are **0.854** for new against old,
 **0.917** for the same call in both, and **0.782** for new against C. `train`
 itself takes up to 30 percent less time on satimage.scale and rcv1_train.binary.
 On a9a and cpusmall_scale it did not become faster, and on a9a with solver 2 it
-takes 9 percent more. The new reader explains this: the old one left free memory
-behind, and `train` used it for the scores. With the old reader put back into
-the new code, `train` was not slower than before in a separate test. The old program ran a second time in each
-round; its median stayed within 1.2 percent of the first, except for solver 7 on
+takes 9 percent more. We think that the new reader is the reason: the old one
+left free memory behind, and `train` could use it for the scores. This report
+has no samples for that. The old program ran a second time in each round; its
+median stayed within 1.2 percent of the first, except for solver 7 on
 rcv1_train.binary with 4.5 percent. For all 18 pairs the model files of both
 commits equal those of the C program, byte for byte. All samples are in
 [reference/perf/speed_commits.json](../reference/perf/speed_commits.json).

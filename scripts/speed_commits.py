@@ -81,7 +81,7 @@ def build_c(harness: ModuleType, out: Path) -> None:
         run(*compiler, "-w", parity.VENDOR / f"{name}.c", *library, "-o", out / f"{name}_c")
 
 
-def as_text(report: dict[str, dict[str, list]]) -> str:
+def as_text(report: dict[str, dict[str, list[dict[str, float]]]]) -> str:
     """JSON with one line for each case and program, so that a new report is a small change."""
     cases = []
     for case, samples in report.items():
@@ -96,8 +96,9 @@ def main() -> int:
     out, commits = Path(sys.argv[1]).resolve(), sys.argv[2:]
     if out.is_relative_to(ROOT):
         raise SystemExit("OUT must be outside the repository")
-    if {"again", "C"} & set(commits) or len(set(commits)) != len(commits):
-        raise SystemExit("Name each commit once. The names again and C are used in the report")
+    used = {"again", "C"} | {f"{commit}+s" for commit in commits}
+    if used & set(commits) or len(set(commits)) != len(commits):
+        raise SystemExit("Name each commit once. The report uses the names again, C and COMMIT+s")
     cache = Path(os.environ["LIBLINEAR_REAL_DATA_CACHE"]).resolve()
     rounds = int(os.environ.get("ROUNDS", "15"))
     if rounds < 1:
@@ -125,7 +126,7 @@ def main() -> int:
     for commit in commits:
         example = subprocess.run(["git", "-C", str(ROOT), "show", f"{commit}:examples/speed_vs_c.rs"],
                                  check=True, capture_output=True, text=True).stdout
-        if "--with-scores" in example:
+        if 'option == "--with-scores"' in example:
             programs[f"{commit}+s"], options[f"{commit}+s"] = programs[commit], ["--with-scores"]
     programs["again"] = programs[commits[0]]
     programs["C"] = out / "speed_c"
@@ -155,7 +156,7 @@ def main() -> int:
           f" for each of {len(commits)} commits")
 
     names = list(programs)
-    report: dict[str, dict[str, list]] = {}
+    report: dict[str, dict[str, list[dict[str, float]]]] = {}
     for (name, solver), case in cases.items():
         samples: dict[str, list[dict[str, float]]] = {n: [] for n in names}
         for n in names:  # one run each to warm up
