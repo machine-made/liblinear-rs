@@ -1,6 +1,8 @@
 ![liblinear-rs banner](https://raw.githubusercontent.com/machine-made/liblinear-rs/main/assets/readme-banner-v3.jpg)
 
 [![CI](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/rust-liblinear.svg)](https://crates.io/crates/rust-liblinear)
+[![docs.rs](https://img.shields.io/docsrs/rust-liblinear)](https://docs.rs/rust-liblinear)
 [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](Cargo.toml)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
