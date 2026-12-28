@@ -58,10 +58,6 @@ The contract is in [CONTRACT.md](CONTRACT.md). The build record is in
 [reference/spread.json](reference/spread.json). All tolerance rules start
 from that zero spread and require a new measurement before a change.
 
-## Next
-
-Prepare the first release.
-
 ## Limits
 
 The saved runs use Linux, glibc and g++ 13.3.0. Dual solvers use the C library
@@ -75,4 +71,4 @@ matches. Parity is measured in the reports for
 [solver 13](reference/parity/solver13.json) and
 [solver 21](reference/parity/solver21.json). The frozen corpus leaves weight
 rebuilds off; extra C cases check that branch. The corpus uses finite values.
-No speed claim is made.
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md) holds the measured speed.

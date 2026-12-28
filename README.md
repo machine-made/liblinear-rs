@@ -15,9 +15,9 @@ program bit for bit. On 20 pairs of four real datasets and a solver, up to 32561
 rows and 47236 features, the weights and predictions also match bit for bit on
 Linux with glibc 2.39; see `docs/PARITY.md`.
 
-> **Status.** Version 0.0.1. All 12 solvers train and predict. The crate is
-> not on crates.io yet, and its API can still change. The checks below cover
-> the saved cases only; they do not prove a match on every input.
+> **Status.** Version 0.1.0, the first release. All 12 solvers train and
+> predict. The API can still change before 1.0. The checks below cover the
+> saved cases only; they do not prove a match on every input.
 
 It covers the whole C interface: the 12 solvers, the LIBSVM data format, model
 files, probabilities, cross-validation, parameter search and the two commands.
@@ -50,11 +50,12 @@ LIBLINEAR, so a parameter file for the C library keeps its meaning.
 
 ## Use it
 
-Until the crate is published, depend on it from Git:
+The crate is called `rust-liblinear`, because another crate has the name
+`liblinear`. In your code it is `liblinear`:
 
 ```toml
 [dependencies]
-liblinear = { git = "https://github.com/machine-made/liblinear-rs" }
+rust-liblinear = "0.1"
 ```
 
 Read a LIBSVM data file, train, save the model and predict:
@@ -135,7 +136,7 @@ values. With three classes or more, solver 3 gives poor ones: see
 `train` and `predict`, and write the same model and prediction files:
 
 ```sh
-cargo install --git https://github.com/machine-made/liblinear-rs
+cargo install rust-liblinear
 liblinear-train -s 0 -c 4 -B 1 heart_scale heart.model
 liblinear-predict -b 1 heart_scale.test heart.model heart.out
 liblinear-train -C -s 0 heart_scale   # search the best C

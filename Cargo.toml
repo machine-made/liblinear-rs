@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 [package]
-name = "liblinear"
-version = "0.0.1"
+name = "rust-liblinear"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-publish = false
 license = "BSD-3-Clause"
 description = "A pure Rust port of LIBLINEAR: linear SVM, logistic regression, support vector regression and one-class SVM"
 repository = "https://github.com/machine-made/liblinear-rs"
@@ -48,6 +47,10 @@ include = [
 ]
 # Parity checks that call crate-private hooks are modules of the library.
 autotests = false
+
+# The name liblinear belongs to another crate on crates.io. Code still writes `use liblinear`.
+[lib]
+name = "liblinear"
 
 [dependencies]
 # Typed errors keep validation failures available to callers.
