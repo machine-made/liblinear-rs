@@ -97,17 +97,18 @@ fn training_without_scores_gives_the_same_model() {
             let mut scored = train(&problem, &parameter).unwrap();
             let bare = train_without_scores(&problem, &parameter).unwrap();
             assert_eq!(scored.predictions.len(), problem.rows.len());
-            // Debug text shows the sign of zero, which == does not.
+            let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
             assert_eq!(
-                format!("{:?}", bare.decision_values(&problem).unwrap()),
-                format!("{:?}", scored.decision_values)
+                bits(&bare.decision_values(&problem).unwrap().concat()),
+                bits(&scored.decision_values.concat())
             );
             assert_eq!(
-                format!("{:?}", bare.predict(&problem).unwrap()),
-                format!("{:?}", scored.predictions)
+                bits(&bare.predict(&problem).unwrap()),
+                bits(&scored.predictions)
             );
             scored.decision_values.clear();
             scored.predictions.clear();
+            // Debug text shows the sign of zero, which == does not.
             assert_eq!(
                 format!("{bare:?}"),
                 format!("{scored:?}"),
