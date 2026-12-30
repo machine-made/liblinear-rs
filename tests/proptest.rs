@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Seeded properties: case-file round trip and solver invariances.
+//! Seeded properties: case and model round trips and solver invariances.
 
 #![expect(
     clippy::unwrap_used,
@@ -195,6 +195,31 @@ proptest! {
             let second = fit(&problem);
             prop_assert_eq!(bits(&first.weights), bits(&second.weights));
             prop_assert_eq!(first.rho.map(f64::to_bits), second.rho.map(f64::to_bits));
+            prop_assert_eq!(
+                bits(&first.predict(&problem).unwrap()),
+                bits(&second.predict(&problem).unwrap()),
+            );
+        }
+    }
+
+    /// A saved model retains its weights, scores and predictions for every solver.
+    #[test]
+    fn model_text_round_trip((values, numbers) in table()) {
+        for problem in every_solver(&values, &numbers) {
+            let model = fit(&problem);
+            let restored = Model::from_text(&model.to_text().unwrap()).unwrap();
+            let solver = problem.parameter.solver_type;
+            let scores = |m: &Model| {
+                m.decision_values(&problem).unwrap().iter().map(|row| bits(row)).collect::<Vec<_>>()
+            };
+            prop_assert_eq!(bits(&restored.weights), bits(&model.weights), "{:?}", solver);
+            prop_assert_eq!(restored.rho.map(f64::to_bits), model.rho.map(f64::to_bits), "{:?}", solver);
+            prop_assert_eq!(scores(&restored), scores(&model), "{:?}", solver);
+            prop_assert_eq!(
+                bits(&restored.predict(&problem).unwrap()),
+                bits(&model.predict(&problem).unwrap()),
+                "{:?}", solver,
+            );
         }
     }
 
