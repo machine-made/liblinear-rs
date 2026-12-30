@@ -123,6 +123,119 @@ fn changed_shrinking_is_rejected() {
 }
 
 #[test]
+fn shrinking_comparison_uses_a_strict_bound() {
+    // This is the alternate comparison used by the parity mutation hook.
+    assert!(crate::l1r_l2_svc::shrink(-0.2, -1.2, 0.5, true));
+    assert!(!crate::l1r_l2_svc::shrink(0.5, -1.2, 0.5, true));
+}
+
+fn one_sweep(rows: &[&[f64]], regularize_bias: bool) -> Vec<f64> {
+    let features: Vec<Vec<crate::Feature>> = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .enumerate()
+                .map(|(index, &value)| crate::Feature {
+                    index: index.saturating_add(1),
+                    value,
+                })
+                .collect()
+        })
+        .collect();
+    let refs: Vec<&[crate::Feature]> = features.iter().map(Vec::as_slice).collect();
+    let mut parameter = crate::Parameter::new(SolverType::L1rL2lossSvc);
+    parameter.regularize_bias = regularize_bias;
+    let mut weights = vec![0.0; rows[0].len()];
+    crate::l1r_l2_svc::solve(
+        &refs,
+        &vec![1.0; rows.len()],
+        &vec![1.0; rows.len()],
+        &parameter,
+        &mut weights,
+        1.0,
+        &mut || 0,
+        false,
+    )
+    .unwrap();
+    weights
+}
+
+#[test]
+#[expect(
+    clippy::type_complexity,
+    reason = "Each case holds rows, the bias penalty flag and expected weights"
+)]
+fn line_search_keeps_the_one_sweep_coordinate_steps() {
+    // eps = 1 stops after one coordinate sweep. These values follow the
+    // coordinate gradient, curvature and exact squared-hinge loss in C.
+    let cases: &[(&[&[f64]], bool, &[f64])] = &[
+        (
+            &[&[-1.0, 5.0, 3.0], &[-3.0, -0.1, -10.0]],
+            false,
+            &[-0.35, 0.11, 0.008_333_333_333_333_331],
+        ),
+        (
+            &[&[0.5, 0.5], &[0.1, 0.5], &[3.0, -1.0]],
+            false,
+            &[0.334_773_218_142_548_6, 0.899_568_034_557_235_4],
+        ),
+        (
+            &[&[0.5, 0.5, 3.0], &[-3.0, 0.1, -5.0], &[-10.0, -2.0, 10.0]],
+            true,
+            &[
+                -0.109_839_816_933_638_44,
+                0.090_873_085_724_344_37,
+                0.000_410_178_468_684_576_9,
+            ],
+        ),
+        (
+            &[
+                &[0.5, 0.5, 5.0, 2.0],
+                &[-10.0, 0.2, 5.0, -0.1],
+                &[-10.0, 2.0, 5.0, -5.0],
+                &[0.1, -0.2, -0.1, 3.0],
+                &[-0.2, 1.0, -10.0, -2.0],
+            ],
+            false,
+            &[
+                -0.095_356_964_553_170_25,
+                0.169_795_026_035_056_25,
+                -0.018_928_229_372_092_608,
+                0.117_143_916_641_253_84,
+            ],
+        ),
+    ];
+    for &(rows, regularize_bias, expected) in cases {
+        let actual = one_sweep(rows, regularize_bias);
+        assert_eq!(actual.len(), expected.len());
+        for (weight, reference) in actual.iter().zip(expected) {
+            assert!(
+                (weight - reference).abs() < 1e-12,
+                "{actual:?} != {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn approximate_line_search_checks_rows_that_reenter_the_loss() {
+    // The first coordinate makes the outlier inactive. The second proposed
+    // step makes it active again, so the exact loss must halve that step.
+    let outlier = [10.0, -3.0];
+    let repeated = [0.1, 0.3];
+    let mut rows: Vec<&[f64]> = vec![&outlier];
+    rows.extend(std::iter::repeat_n(repeated.as_slice(), 50));
+    let weights = one_sweep(&rows, true);
+    let expected = [0.144_278_606_965_174_14, 1.587_064_676_616_915_4];
+    for (weight, reference) in weights.iter().zip(expected) {
+        assert!(
+            (weight - reference).abs() < 1e-12,
+            "{weights:?} != {expected:?}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "This check must fail. Run it alone to show the mutation failure."]
 fn changed_shrinking_matches_reference() {
     corpus(SolverType::L1rL2lossSvc, true, false).unwrap_or_else(|error| panic!("{error}"));
