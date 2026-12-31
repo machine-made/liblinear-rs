@@ -209,6 +209,8 @@ fn line_search_keeps_the_one_sweep_coordinate_steps() {
         let actual = one_sweep(rows, regularize_bias);
         assert_eq!(actual.len(), expected.len());
         for (weight, reference) in actual.iter().zip(expected) {
+            // The C solver gives these values to about 3e-15. The tolerance
+            // leaves room for rounding on other platforms.
             assert!(
                 (weight - reference).abs() < 1e-12,
                 "{actual:?} != {expected:?}"
