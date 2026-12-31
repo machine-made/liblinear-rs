@@ -19,7 +19,7 @@ def row(label, features):
     return " ".join([number(label)] + [f"{i}:{number(x)}" for i, x in features])
 
 
-def write_case(directory, name, solvers, rows, features, **options):
+def write_case(directory, name, solvers, rows, features, weights=(), **options):
     settings = {
         "C": 1.0,
         "eps": 0.01,
@@ -29,7 +29,6 @@ def write_case(directory, name, solvers, rows, features, **options):
         "regularize_bias": 1,
     }
     settings.update(options)
-    weights = settings.pop("weights", [])
     lines = ["solvers " + " ".join(map(str, solvers))]
     lines.extend(f"{key} {number(value)}" for key, value in settings.items())
     lines.append(

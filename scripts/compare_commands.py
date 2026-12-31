@@ -9,6 +9,7 @@ The same seed makes the same runs. Another seed makes new ones.
 """
 
 import argparse
+import os
 import random
 import subprocess
 import sys
@@ -23,6 +24,14 @@ REGRESSION = (11, 12, 13)
 Run = tuple[str, list[str], list[str], str]
 
 
+def build_commands() -> Path:
+    """Build once in the target directory selected for this job."""
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked", "--bins"], cwd=ROOT, check=True
+    )
+    return ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release"
+
+
 def make_run(rng: random.Random) -> Run:
     """Return the data text, the options, the predict options and the kind."""
     solver = rng.choice([0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 21])
@@ -35,7 +44,9 @@ def make_run(rng: random.Random) -> Run:
     lines: list[str] = []
     for row in range(rng.randrange(8, 150)):
         regression = solver in REGRESSION
-        label = repr(rng.gauss(0, 3)) if regression else str(rng.randrange(classes) * 2 - 1)
+        label = (
+            repr(rng.gauss(0, 3)) if regression else str(rng.randrange(classes) * 2 - 1)
+        )
         values = [
             f"{j}:{rng.gauss(0, 1) * scale:.8g}"
             for j, scale in enumerate(scales, 1)
@@ -57,7 +68,9 @@ def make_run(rng: random.Random) -> Run:
     return "\n".join(lines) + "\n", options, ["-b", "1"] if probability else [], kind
 
 
-def results(folder: Path, train: Path, predict: Path, run: Run) -> list[int | bytes | None]:
+def results(
+    folder: Path, train: Path, predict: Path, run: Run
+) -> list[int | bytes | None]:
     text, options, predict_options, kind = run
     folder.mkdir()
     (folder / "data").write_text(text)
@@ -83,8 +96,7 @@ def main() -> None:
         parser.error("set --count to 1 or more")
     rng = random.Random(args.seed)
     runs = [make_run(rng) for _ in range(args.count)]
-    subprocess.run(["cargo", "build", "--release", "--locked", "--bins"], cwd=ROOT, check=True)
-    release = ROOT / "target/release"
+    release = build_commands()
     rust = (release / "liblinear-train", release / "liblinear-predict")
     with tempfile.TemporaryDirectory() as name:
         temporary = Path(name)
@@ -106,7 +118,9 @@ def main() -> None:
     for run, same in zip(runs, equal):
         if not same:
             print(f"Different or refused: {' '.join(run[1])}", file=sys.stderr)
-    kinds = ", ".join(f"{count} {kind}" for kind, count in sorted(Counter(r[3] for r in runs).items()))
+    kinds = ", ".join(
+        f"{count} {kind}" for kind, count in sorted(Counter(r[3] for r in runs).items())
+    )
     print(f"seed {args.seed}: {sum(equal)} of {len(runs)} runs equal ({kinds})")
     if not all(equal):
         sys.exit(1)
