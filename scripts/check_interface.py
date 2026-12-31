@@ -51,7 +51,11 @@ COMMANDS: list[tuple[str, list[str], list[str] | None]] = [
 
 
 def write_case(
-    path: Path, solvers: list[int], rows: list[str], features: int, **options: float | str
+    path: Path,
+    solvers: list[int],
+    rows: list[str],
+    features: int,
+    **options: float | str,
 ) -> None:
     header: dict[str, float | str] = {
         "C": 1,
@@ -82,7 +86,14 @@ def write_corpus(folder: Path) -> None:
     classifiers = list(range(8))
     pick = [3, -2, 7, 0]
     classes = [make_row(rng, pick[i * i % 7 % 4], 6) for i in range(60)]
-    write_case(folder / "classes.txt", classifiers, classes, 6, bias=1, weights="2 7 2.5 -2 0.5")
+    write_case(
+        folder / "classes.txt",
+        classifiers,
+        classes,
+        6,
+        bias=1,
+        weights="2 7 2.5 -2 0.5",
+    )
     pairs = [make_row(rng, -1 if i % 3 else 1, 5) for i in range(40)]
     write_case(folder / "pairs.txt", classifiers, pairs, 5, C=3)
     named = [make_row(rng, 1 + i % 2, 5) for i in range(30)]
@@ -96,16 +107,26 @@ def write_corpus(folder: Path) -> None:
         )
         for i in range(24)
     ]
-    write_case(folder / "scaled.txt", [0, 1, 2, 3, 5, 6, 7], scaled, 4, C=1e-12, eps=0.1)
-    write_case(folder / "free_bias.txt", [0, 2, 5, 6], pairs, 5, bias=1, regularize_bias=0)
-    write_case(folder / "one_class_label.txt", classifiers, ["5 1:1 2:2", "5 1:2", "5 2:1"], 2)
+    write_case(
+        folder / "scaled.txt", [0, 1, 2, 3, 5, 6, 7], scaled, 4, C=1e-12, eps=0.1
+    )
+    write_case(
+        folder / "free_bias.txt", [0, 2, 5, 6], pairs, 5, bias=1, regularize_bias=0
+    )
+    write_case(
+        folder / "one_class_label.txt", classifiers, ["5 1:1 2:2", "5 1:2", "5 2:1"], 2
+    )
     targets: list[str] = []
     for i in range(50):
         x = [rng.gauss(0, 1) for _ in range(5)]
         y = 1.5 * x[0] - 0.7 * x[2] + 0.25 * x[4] + rng.gauss(0, 0.3) + 0.5
-        targets.append(f"{y:.6g} " + " ".join(f"{j + 1}:{v:.6g}" for j, v in enumerate(x)))
+        targets.append(
+            f"{y:.6g} " + " ".join(f"{j + 1}:{v:.6g}" for j, v in enumerate(x))
+        )
     write_case(folder / "targets.txt", [11, 12, 13], targets, 5, bias=1, eps=0.001)
-    write_case(folder / "targets_free_bias.txt", [11], targets, 5, bias=1, regularize_bias=0)
+    write_case(
+        folder / "targets_free_bias.txt", [11], targets, 5, bias=1, regularize_bias=0
+    )
     zeros = ["0 " + row.split(" ", 1)[1] for row in targets[:12]]
     write_case(folder / "zero_targets.txt", [11, 12], zeros, 5)
     write_case(folder / "outliers.txt", [21], targets, 5, nu=0.2)
@@ -113,7 +134,15 @@ def write_corpus(folder: Path) -> None:
 
 def build(output: Path, sources: list[str | Path], flags: list[str]) -> None:
     subprocess.run(
-        ["g++", "-std=c++11", *flags, f"-I{VENDOR}", *map(str, sources), "-o", str(output)],
+        [
+            "g++",
+            "-std=c++11",
+            *flags,
+            f"-I{VENDOR}",
+            *map(str, sources),
+            "-o",
+            str(output),
+        ],
         check=True,
         env=ENV,
     )
@@ -138,7 +167,11 @@ def run_commands(
         model.unlink(missing_ok=True)
         fit = subprocess.run(
             [train, *options, *quiet, name, "model"],
-            cwd=folder, env=ENV, check=True, capture_output=True, text=True,
+            cwd=folder,
+            env=ENV,
+            check=True,
+            capture_output=True,
+            text=True,
         )
         entry: dict[str, object] = {
             "data": name,
@@ -150,7 +183,11 @@ def run_commands(
         if predict_options is not None:
             score = subprocess.run(
                 [predict, *predict_options, name, "model", "output"],
-                cwd=folder, env=ENV, check=True, capture_output=True, text=True,
+                cwd=folder,
+                env=ENV,
+                check=True,
+                capture_output=True,
+                text=True,
             )
             entry["predict_output"] = score.stdout
             entry["output"] = (folder / "output").read_text()
@@ -221,7 +258,9 @@ def main() -> None:
         changed = differences(contents(SAVED), results["O2"])
         if changed:
             sys.exit(f"The saved files differ from the C results: {', '.join(changed)}")
-    print(f"{len(results['O2'])} files equal in builds {', '.join(builds)} and in reference/interface")
+    print(
+        f"{len(results['O2'])} files equal in builds {', '.join(builds)} and in reference/interface"
+    )
 
 
 if __name__ == "__main__":
