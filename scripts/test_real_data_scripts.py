@@ -100,7 +100,10 @@ class Converter(unittest.TestCase):
 
     def test_other_white_space_is_rejected(self) -> None:
         for separator in ("\x0c", "\x0b", "\r", "\x1c", "\x1d", "\x1e", "\x1f", "\x00"):
-            with self.subTest(separator=repr(separator)), self.assertRaises(SystemExit) as raised:
+            with (
+                self.subTest(separator=repr(separator)),
+                self.assertRaises(SystemExit) as raised,
+            ):
                 self.rows(f"1 1:0.5{separator}2:1\n")
             self.assertIn("other than space or tab", str(raised.exception))
 

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import cast
 
 from check_interface import CORE, ENV, ROOT, SANITIZE, VENDOR, build
-from compare_commands import make_run
+from compare_commands import build_commands, make_run
 
 SAVED = ROOT / "tests/fixtures/row_weights.json"
 SAVED_SEED = 20261223
@@ -51,7 +51,11 @@ LINEAR_CPP: list[Change] = [
 		this->C[i] = prob->W[i]*weighted_C[(int) prob->y[i]];""",
         1,
     ),
-    ("	delete[] B;\n	delete[] G;\n", "	delete[] B;\n	delete[] G;\n	delete[] C;\n", 1),
+    (
+        "	delete[] B;\n	delete[] G;\n",
+        "	delete[] B;\n	delete[] G;\n	delete[] C;\n",
+        1,
+    ),
     (
         """	double diag[3] = {0.5/Cn, 0, 0.5/Cp};
 	double upper_bound[3] = {INF, 0, INF};
@@ -201,8 +205,16 @@ def build_weighted(folder: Path, name: str, flags: list[str]) -> Path:
     for file in ("newton.cpp", "newton.h"):
         (source / file).write_bytes((VENDOR / file).read_bytes())
     program = folder / f"train-{name}"
-    sources: list[str | Path] = [source / "linear.cpp", source / "newton.cpp", *CORE[2:]]
-    build(program, ["-x", "c++", source / "train.c", *sources], [f"-I{source}", *flags, "-w"])
+    sources: list[str | Path] = [
+        source / "linear.cpp",
+        source / "newton.cpp",
+        *CORE[2:],
+    ]
+    build(
+        program,
+        ["-x", "c++", source / "train.c", *sources],
+        [f"-I{source}", *flags, "-w"],
+    )
     return program
 
 
@@ -222,7 +234,9 @@ def make_entry(rng: random.Random) -> Entry:
     style = rng.choice(["ones", "mixed", "mixed", "zeros", "zeros", "wide"])
     weights: list[str] = []
     for _ in labels:
-        value = 10 ** (rng.uniform(-3, 3) if style == "wide" else rng.uniform(-0.7, 0.7))
+        value = 10 ** (
+            rng.uniform(-3, 3) if style == "wide" else rng.uniform(-0.7, 0.7)
+        )
         if style == "zeros" and rng.random() < 0.3:
             weights.append("0")
         else:
@@ -263,7 +277,10 @@ def run(folder: Path, program: Path, entry: Entry, weighted: bool = True) -> Ent
     # The changed copy does not free its new arrays.
     done = subprocess.run(
         [program, *extra, *options, "data", "model"],
-        cwd=folder, env=ENV | {"ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, check=False,
+        cwd=folder,
+        env=ENV | {"ASAN_OPTIONS": "detect_leaks=0"},
+        capture_output=True,
+        check=False,
     )
     if done.returncode != 0:
         sys.exit(f"{program.name} refused {options}: {done.stderr.decode()}")
@@ -302,8 +319,7 @@ def main() -> None:
         # Rust refuses a fold without training rows. C trains on nothing.
         if every_fold_trains(entry):
             fresh.append(entry)
-    subprocess.run(["cargo", "build", "--release", "--locked", "--bins"], cwd=ROOT, check=True)
-    rust = ROOT / "target/release/liblinear-train"
+    rust = build_commands() / "liblinear-train"
     builds = {"O0": ["-O0"], "O2": ["-O2"], "sanitizer": SANITIZE}
     with tempfile.TemporaryDirectory() as name, ThreadPoolExecutor() as pool:
         folder = Path(name)
@@ -321,9 +337,15 @@ def main() -> None:
 
         saved = {
             level: json.dumps(
-                [entry | found for entry, found in zip(entries, results(f"s{level}", program, entries))],
+                [
+                    entry | found
+                    for entry, found in zip(
+                        entries, results(f"s{level}", program, entries)
+                    )
+                ],
                 indent=1,
-            ) + "\n"
+            )
+            + "\n"
             for level, program in programs.items()
         }
         for level, text in saved.items():
@@ -339,10 +361,18 @@ def main() -> None:
         equal = [left == right for left, right in zip(c, results("rust", rust, fresh))]
         for i, entry in enumerate(fresh):
             if entry["style"] == "ones":
-                equal[i] &= run(folder / f"original-{i}", original, entry, weighted=False) == c[i]
+                equal[i] &= (
+                    run(folder / f"original-{i}", original, entry, weighted=False)
+                    == c[i]
+                )
             if not equal[i]:
-                print(f"Different: {entry['style']} {entry['options']}", file=sys.stderr)
-    styles = ", ".join(f"{n} {style}" for style, n in sorted(Counter(e["style"] for e in fresh).items()))
+                print(
+                    f"Different: {entry['style']} {entry['options']}", file=sys.stderr
+                )
+    styles = ", ".join(
+        f"{n} {style}"
+        for style, n in sorted(Counter(e["style"] for e in fresh).items())
+    )
     print(f"seed {args.seed}: {sum(equal)} of {len(fresh)} runs equal ({styles})")
     if not all(equal):
         sys.exit(1)

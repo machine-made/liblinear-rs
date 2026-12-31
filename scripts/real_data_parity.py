@@ -163,7 +163,9 @@ def pin(
     """
     pinned = dataset.get(key)
     if pinned is not None and pinned != measured:
-        raise SystemExit(f"{dataset['name']}: {key} {measured} does not match the manifest {pinned}")
+        raise SystemExit(
+            f"{dataset['name']}: {key} {measured} does not match the manifest {pinned}"
+        )
     if pinned is None:
         if not record:
             raise SystemExit(f"{dataset['name']}: the manifest has no {key}")
@@ -171,8 +173,13 @@ def pin(
 
 
 def download(url: str, target: Path) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": "liblinear-rs-real-data-parity"})
-    with urllib.request.urlopen(request, timeout=120) as response, target.open("wb") as out:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "liblinear-rs-real-data-parity"}
+    )
+    with (
+        urllib.request.urlopen(request, timeout=120) as response,
+        target.open("wb") as out,
+    ):
         total = 0
         while True:
             block = response.read(1 << 20)
@@ -212,16 +219,28 @@ def fetch_one(cache: Path, dataset: Dataset, record: bool) -> None:
     print(f"{dataset['name']}: download {measured} text {text_hash}")
 
 
-def convert(cache: Path, dataset: Dataset, pair: Pair, parameters: Parameters) -> tuple[int, int]:
+def convert(
+    cache: Path, dataset: Dataset, pair: Pair, parameters: Parameters
+) -> tuple[int, int]:
     """Write the case file for one pair. Return its row and feature counts."""
     bias = pair.get("bias", parameters["bias"])
     output = subprocess.run(
         [
-            sys.executable, "-I", str(CONVERTER), str(text_path(cache, dataset)),
-            str(case_path(cache, dataset, pair)), str(pair["solver"]), parameters["C"],
-            parameters["eps"], bias, parameters["p"], parameters["nu"],
+            sys.executable,
+            "-I",
+            str(CONVERTER),
+            str(text_path(cache, dataset)),
+            str(case_path(cache, dataset, pair)),
+            str(pair["solver"]),
+            parameters["C"],
+            parameters["eps"],
+            bias,
+            parameters["p"],
+            parameters["nu"],
         ],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.split()
     return int(output[0]), int(output[1])
 
@@ -293,21 +312,44 @@ def run_pair(
     predictions = base.with_name(base.name + ".predictions")
     environment = dict(os.environ, LC_ALL="C")
     command = [
-        str(programs["train"]), "-s", str(pair["solver"]), "-c", parameters["C"],
-        "-e", parameters["eps"], "-B", bias, "-p", parameters["p"],
-        "-n", parameters["nu"], "-q", str(text_path(cache, dataset)), str(model),
+        str(programs["train"]),
+        "-s",
+        str(pair["solver"]),
+        "-c",
+        parameters["C"],
+        "-e",
+        parameters["eps"],
+        "-B",
+        bias,
+        "-p",
+        parameters["p"],
+        "-n",
+        parameters["nu"],
+        "-q",
+        str(text_path(cache, dataset)),
+        str(model),
     ]
     started = time.perf_counter()
     subprocess.run(command, check=True, env=environment, timeout=RUN_LIMIT_SECONDS)
     seconds = time.perf_counter() - started
     subprocess.run(
-        [str(programs["predict"]), str(text_path(cache, dataset)), str(model), str(predictions)],
-        check=True, env=environment, capture_output=True, timeout=RUN_LIMIT_SECONDS,
+        [
+            str(programs["predict"]),
+            str(text_path(cache, dataset)),
+            str(model),
+            str(predictions),
+        ],
+        check=True,
+        env=environment,
+        capture_output=True,
+        timeout=RUN_LIMIT_SECONDS,
     )
     fitted = parse_model(model)
     predicted = predictions.read_text(encoding="ascii").split()
     if len(predicted) != rows or not all(math.isfinite(float(v)) for v in predicted):
-        raise SystemExit(f"{dataset['name']} solver {pair['solver']}: bad prediction file")
+        raise SystemExit(
+            f"{dataset['name']} solver {pair['solver']}: bad prediction file"
+        )
     result: dict[str, object] = {
         "dataset": dataset["name"],
         "solver": pair["solver"],
@@ -342,7 +384,9 @@ def run_all(cache: Path, folder: str) -> None:
             raise SystemExit(f"{dataset['name']}: the manifest has no text_sha256")
         if sha256_file(text_path(cache, dataset)) != pinned:
             raise SystemExit(f"{dataset['name']}: the text file changed since fetch")
-        result = run_pair(cache, programs, dataset, pair, manifest["parameters"], folder)
+        result = run_pair(
+            cache, programs, dataset, pair, manifest["parameters"], folder
+        )
         line = (
             f"{dataset['name']} s{pair['solver']}: rows {result['rows']} "
             f"features {result['features']} C {cast('float', result['c_seconds']):.3f} s "
@@ -375,7 +419,9 @@ def main(argv: list[str]) -> None:
         for dataset in manifest["datasets"]:
             fetch_one(cache, dataset, mode == "record")
             if mode == "record":
-                first = next(p for p in manifest["pairs"] if p["dataset"] == dataset["name"])
+                first = next(
+                    p for p in manifest["pairs"] if p["dataset"] == dataset["name"]
+                )
                 rows, features = convert(cache, dataset, first, manifest["parameters"])
                 dataset["rows"], dataset["features"] = rows, features
         if mode == "record":

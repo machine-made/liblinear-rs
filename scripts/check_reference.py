@@ -16,7 +16,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOLVERS = {0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 21}
-LIBSVM_NOTICE_SHA256 = "57ebc1c49b9e177ef1f20f785bd4b5dca0ff64d21516c0899d2805fe42decd34"
+LIBSVM_NOTICE_SHA256 = (
+    "57ebc1c49b9e177ef1f20f785bd4b5dca0ff64d21516c0899d2805fe42decd34"
+)
 ENV = dict(os.environ, RAYON_NUM_THREADS="2", CARGO_BUILD_JOBS="2", LC_ALL="C")
 SOURCES = [
     "reference/driver/ref_driver.cpp",
@@ -70,7 +72,8 @@ def check_manifest(reference):
     entries = {}
     for line in manifest.read_text().splitlines():
         match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
-        require(match is not None, "The manifest line is not valid.")
+        if match is None:
+            raise ValueError("The manifest line is not valid.")
         sha, name = match.groups()
         path = Path(name)
         require(
