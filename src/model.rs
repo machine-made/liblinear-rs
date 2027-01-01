@@ -175,6 +175,7 @@ impl Model {
     /// Returns an error when a feature index is zero.
     /// Returns an error when the weight vector does not hold that feature.
     /// Returns an error when the feature count overflows.
+    /// Returns [`Error::Overflow`] when the scores of one row do not fit in memory.
     ///
     /// ```
     /// use liblinear::{Feature, Parameter, Problem, SolverType, train};
@@ -303,6 +304,7 @@ impl Model {
     /// Returns an error when a one-class model has no rho.
     /// Returns an error when a classification model has no labels.
     /// Returns an error when a score or a label index is outside its array.
+    /// Returns [`Error::Overflow`] when the scores of one row do not fit in memory.
     ///
     /// ```
     /// use liblinear::{Feature, Parameter, Problem, SolverType, train};
