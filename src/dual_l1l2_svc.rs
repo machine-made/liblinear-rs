@@ -11,6 +11,7 @@ use crate::{
     l2r_l2_svc::{
         at, at_mut, load_early, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at,
     },
+    messages::{Fixed, progress, wanted},
 };
 
 /// What one step reads and writes for a row. C keeps these values in separate
@@ -129,6 +130,9 @@ pub(crate) fn solve(
             s = s.checked_add(1).ok_or_else(Error::overflow)?;
         }
         iter = iter.checked_add(1).ok_or_else(Error::overflow)?;
+        if iter % 10 == 0 {
+            progress(format_args!("."));
+        }
         if pgmax_new - pgmin_new <= parameter.eps
             && pgmax_new.abs() <= parameter.eps
             && pgmin_new.abs() <= parameter.eps
@@ -137,6 +141,7 @@ pub(crate) fn solve(
                 break;
             }
             active_size = l;
+            progress(format_args!("*"));
             pgmax_old = f64::INFINITY;
             pgmin_old = f64::NEG_INFINITY;
             continue;
@@ -150,11 +155,31 @@ pub(crate) fn solve(
             pgmin_old = f64::NEG_INFINITY;
         }
     }
-    // The source's objective and support count only feed its print callback.
+    let report = wanted();
+    if report || parameter.w_recalc {
+        // The sums below depend on the order of the rows.
+        states.sort_unstable_by_key(|state| state.number);
+    }
+    if report {
+        let mut value = 0.0;
+        for weight in &*w {
+            value += weight * weight;
+        }
+        let mut support = 0_usize;
+        for state in &states {
+            let (diag, _) = row_limits(state.number, state.y)?;
+            value += state.alpha * (state.alpha * diag - 2.0);
+            support = support.saturating_add(usize::from(state.alpha > 0.0));
+        }
+        progress(format_args!("\noptimization finished, #iter = {iter}\n"));
+        progress(format_args!(
+            "Objective value = {}\n",
+            Fixed(value / 2.0, 6)
+        ));
+        progress(format_args!("nSV = {support}\n"));
+    }
     if parameter.w_recalc {
         w.fill(0.0);
-        // The sum depends on the order of the rows.
-        states.sort_unstable_by_key(|state| state.number);
         for state in &states {
             if state.alpha > 0.0 {
                 sparse_axpy(state.y * state.alpha, state.row, w);

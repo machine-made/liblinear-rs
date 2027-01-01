@@ -35,7 +35,9 @@ use crate::{
     blas::ddot,
     dual_l1l2_svc, dual_lr, dual_svr, l1r_l2_svc, l1r_lr,
     l2r_l2_svc::{Objective, at},
-    l2r_l2_svr, l2r_lr, mcsvm_cs, oneclass_svm,
+    l2r_l2_svr, l2r_lr, mcsvm_cs,
+    messages::{progress, warning},
+    oneclass_svm,
     rand::GlibcRand,
     tron::{Dot, newton},
 };
@@ -46,8 +48,9 @@ use crate::{
 ///
 /// # Errors
 ///
-/// Returns an error for invalid inputs, and if a weight of the model is not
-/// finite. C returns such a model, for example for solver 7 and a C of 1e-322.
+/// Returns an error for the parameters that `check_parameter` of C refuses,
+/// and for inputs that have no defined result in C. Inputs that are infinite
+/// or not a number can give such weights too, as in C.
 ///
 /// ```
 /// use liblinear::{Feature, Parameter, Problem, SolverType, train};
@@ -123,8 +126,7 @@ pub fn train_without_scores(problem: &Problem, parameter: &Parameter) -> Result<
 ///
 /// Returns an error if the weight count is not the row count, if a weight is
 /// negative or not finite, if no weight is above zero, if C times a weight is
-/// zero or not finite, if a weight of the model is not finite, and for the
-/// one-class solver.
+/// zero or not finite, and for the one-class solver.
 /// Returns the same input errors as [`train`].
 ///
 /// ```
@@ -402,14 +404,13 @@ impl<'a> Kept<'a> {
 /// The model has no decision values and no predictions.
 ///
 /// # Errors
-/// Returns an error when an array size does not fit the model, and when a
-/// model weight is not finite.
+/// Returns an error when an array size does not fit the model.
 pub(crate) fn fit(
     data: &Data<'_>,
     parameter: &Parameter,
     random: &mut dyn FnMut() -> u32,
 ) -> Result<Model, Error> {
-    let model = fit_core(
+    fit_core(
         data,
         parameter,
         ddot,
@@ -418,20 +419,7 @@ pub(crate) fn fit(
         false,
         mcsvm_cs::sort,
         false,
-    )?;
-    finite(model)
-}
-
-/// Refuse a model with a weight that is not finite. C saves such a model.
-fn finite(model: Model) -> Result<Model, Error> {
-    if model.weights.iter().all(|weight| weight.is_finite()) {
-        Ok(model)
-    } else {
-        Err(Error::input(
-            0,
-            "The model weights are not finite. Use a C, class weights and row weights closer to 1, or smaller feature values.",
-        ))
-    }
+    )
 }
 
 #[expect(
@@ -460,7 +448,7 @@ fn train_core(
         sorter,
         svr_mutated,
     )?;
-    score_training_rows(finite(model)?, problem)
+    score_training_rows(model, problem)
 }
 
 pub(crate) fn whole<'a>(problem: &'a Problem, rows: &'a [&'a [Feature]]) -> Data<'a> {
@@ -477,6 +465,13 @@ fn score_training_rows(mut model: Model, problem: &Problem) -> Result<Model, Err
     model.decision_values = model.decision_values(problem)?;
     model.predictions = model.predict_scores(&model.decision_values)?;
     Ok(model)
+}
+
+/// Say that a dual solver stopped at its limit, and what follows.
+fn switch(next: &str) {
+    progress(format_args!(
+        "\nWARNING: reaching max number of iterations\n{next}\n\n"
+    ));
 }
 
 #[expect(
@@ -512,11 +507,11 @@ fn fit_core(
         .checked_mul(columns)
         .ok_or_else(|| Error::input(0, "Reduce the model size."))?;
     if let Some(initial) = &parameter.init_sol
-        && (initial.len() != size || initial.iter().any(|v| !v.is_finite()))
+        && initial.len() != size
     {
         return Err(Error::input(
             0,
-            "Set one finite initial weight for each model weight.",
+            "Set one initial weight for each model weight.",
         ));
     }
     let mut weighted_c = vec![parameter.c; nr_class];
@@ -527,6 +522,10 @@ fn fit_core(
                 .get_mut(i)
                 .ok_or_else(|| Error::index(i, length))?;
             *slot *= weight;
+        } else {
+            warning(format_args!(
+                "WARNING: class label {label} specified in weight is not found\n"
+            ));
         }
     }
     let mut rows = Vec::with_capacity(problem.rows.len());
@@ -651,6 +650,9 @@ fn fit_core(
                             &rows, &y, parameter, &mut w, cp, cn, row_costs, random, logarithm,
                         )?
                     };
+                    if iterations >= 300 {
+                        switch("Switching to use -s 0");
+                    }
                     if primal || iterations >= 300 {
                         let tolerance = if primal { eps } else { eps * 0.1 };
                         let mut objective = l2r_lr::Objective::new(
@@ -672,6 +674,13 @@ fn fit_core(
                             &rows, &y, parameter, &mut w, cp, cn, row_costs, random,
                         )?
                     };
+                    if iterations >= 300 {
+                        switch(if parameter.solver_type == SolverType::L2rL2lossSvcDual {
+                            "Switching to use -s 2"
+                        } else {
+                            "Using -s 2 may be faster (also see FAQ)"
+                        });
+                    }
                     if primal
                         || (parameter.solver_type == SolverType::L2rL2lossSvcDual
                             && iterations >= 300)
@@ -761,10 +770,10 @@ fn train_regression(
     let n = feature_width(problem.nr_feature, problem.bias)?;
     let mut weights = vec![0.0; n];
     if let Some(initial) = &parameter.init_sol {
-        if initial.len() != n || initial.iter().any(|v| !v.is_finite()) {
+        if initial.len() != n {
             return Err(Error::input(
                 0,
-                "Set one finite initial weight for each model weight.",
+                "Set one initial weight for each model weight.",
             ));
         }
         weights.copy_from_slice(initial);
@@ -792,6 +801,13 @@ fn train_regression(
             mutated,
         )?
     };
+    if iterations >= 300 {
+        switch(if parameter.solver_type == SolverType::L2rL2lossSvrDual {
+            "Switching to use -s 11"
+        } else {
+            "Using -s 11 may be faster (also see FAQ)"
+        });
+    }
     if primal || (parameter.solver_type == SolverType::L2rL2lossSvrDual && iterations >= 300) {
         let c = row_costs.unwrap_or_else(|| vec![parameter.c; rows.len()]);
         let tolerance = if primal {
@@ -824,7 +840,7 @@ fn train_regression(
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "Validation requires exact i32 labels"
+    reason = "Validation requires labels in the i32 range, and C drops the fraction too"
 )]
 pub(crate) fn group_classes(problem: &Data<'_>) -> Result<(Vec<i32>, Vec<Vec<usize>>), Error> {
     let mut labels = Vec::new();
@@ -854,16 +870,16 @@ pub(crate) fn group_classes(problem: &Data<'_>) -> Result<(Vec<i32>, Vec<Vec<usi
     reason = "Keep the input checks in source order"
 )]
 pub(crate) fn validate(problem: &Problem, parameter: &Parameter) -> Result<(), Error> {
-    if !parameter.eps.is_finite() || parameter.eps <= 0.0 {
+    if parameter.eps <= 0.0 {
         return Err(Error::input(
             0,
-            "eps <= 0 or not finite. Set eps to a finite number greater than zero.",
+            "eps <= 0. Set eps to a number greater than zero.",
         ));
     }
-    if !parameter.c.is_finite() || parameter.c <= 0.0 {
+    if parameter.c <= 0.0 {
         return Err(Error::input(
             0,
-            "C <= 0 or not finite. Set C to a finite number greater than zero.",
+            "C <= 0. Set C to a number greater than zero.",
         ));
     }
     if parameter.solver_type == SolverType::L2rL2lossSvr && parameter.p < 0.0 {
@@ -921,68 +937,40 @@ pub(crate) fn validate(problem: &Problem, parameter: &Parameter) -> Result<(), E
             "Recalculating w in the end is only for dual solvers for L2-regularized L1/L2-loss SVM. Turn off weight recalculation or select solver 1 or 3.",
         ));
     }
-    if problem.rows.is_empty() {
+    let solver = parameter.solver_type;
+    let classes = !solver.is_regression() && solver != SolverType::OneclassSvm;
+    if classes && problem.rows.is_empty() {
         return Err(Error::input(0, "Add at least one data row."));
     }
-    if problem.rows.len() >= i32::MAX as usize
-        || problem.nr_feature == 0
-        || problem.nr_feature >= i32::MAX as usize
-    {
+    if problem.rows.len() >= i32::MAX as usize || problem.nr_feature >= i32::MAX as usize {
         return Err(Error::input(
             0,
-            "Use row and feature counts from 1 to 2147483646.",
+            "Use row and feature counts below 2147483647.",
         ));
     }
     if problem.labels.len() != problem.rows.len() {
         return Err(Error::input(0, "Set one label for each data row."));
     }
-    if problem.labels.iter().any(|v| !v.is_finite()) {
-        return Err(Error::input(
-            0,
-            "Set each label or target to a finite number.",
-        ));
-    }
-    if !parameter.solver_type.is_regression()
-        && parameter.solver_type != SolverType::OneclassSvm
-        && problem
+    // C casts the label to an int, which has no defined result outside the range.
+    if classes
+        && !problem
             .labels
             .iter()
-            .any(|v| v.fract() != 0.0 || *v < f64::from(i32::MIN) || *v > f64::from(i32::MAX))
+            .all(|v| (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&v.trunc()))
     {
         return Err(Error::input(
             0,
-            "Set each class label to an integer in the i32 range.",
-        ));
-    }
-    if !problem.bias.is_finite() || !parameter.p.is_finite() || !parameter.nu.is_finite() {
-        return Err(Error::input(0, "Use finite bias, p and nu values."));
-    }
-    if parameter.solver_type == SolverType::OneclassSvm
-        && (parameter.nu <= 0.0 || parameter.nu > 1.0)
-    {
-        return Err(Error::input(
-            0,
-            "Set nu to a number greater than zero and at most 1.",
-        ));
-    }
-    if parameter
-        .class_weights
-        .iter()
-        .any(|&(_, w)| !w.is_finite() || w <= 0.0)
-    {
-        return Err(Error::input(
-            0,
-            "Set each class weight to a finite number greater than zero.",
+            "Set each class label to a number in the i32 range.",
         ));
     }
     let n = feature_width(problem.nr_feature, problem.bias)?;
     for row in &problem.rows {
         let mut previous = 0;
         for feature in row {
-            if feature.index <= previous || feature.index > n || !feature.value.is_finite() {
+            if feature.index <= previous || feature.index > n {
                 return Err(Error::input(
                     0,
-                    "Use finite features with ordered indices from 1 to the model feature count.",
+                    "Use features with ordered indices from 1 to the model feature count.",
                 ));
             }
             previous = feature.index;
@@ -1065,7 +1053,7 @@ mod kani_proofs {
         let mut previous = 0usize;
         let mut ordered = true;
         for feature in &row {
-            if feature.index <= previous || feature.index > n || !feature.value.is_finite() {
+            if feature.index <= previous || feature.index > n {
                 ordered = false;
                 break;
             }

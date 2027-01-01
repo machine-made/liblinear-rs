@@ -9,6 +9,7 @@
 use crate::{
     Error, Feature, Parameter,
     l2r_l2_svc::{at, same_len, shuffle_prefix, sparse_axpy, sparse_dot},
+    messages::{Fixed, progress, wanted},
 };
 
 /// What one step reads and writes for a row. The values move with the row in
@@ -119,6 +120,9 @@ pub(crate) fn solve(
             }
         }
         iter = iter.checked_add(1).ok_or_else(Error::overflow)?;
+        if iter % 10 == 0 {
+            progress(format_args!("."));
+        }
         if gmax < parameter.eps {
             break;
         }
@@ -132,6 +136,22 @@ pub(crate) fn solve(
             };
         }
     }
-    // The source's final objective value only feeds its print callback.
+    if wanted() {
+        // The sum depends on the order of the rows.
+        states.sort_unstable_by_key(|state| state.number);
+        let mut value = 0.0;
+        for weight in &*w {
+            value += weight * weight;
+        }
+        value *= 0.5;
+        for state in &states {
+            let bound = row_cost(state.number, state.y)?;
+            let [first, second] = state.alpha;
+            value +=
+                first * logarithm(first) + second * logarithm(second) - bound * logarithm(bound);
+        }
+        progress(format_args!("\noptimization finished, #iter = {iter}\n"));
+        progress(format_args!("Objective value = {}\n", Fixed(value, 6)));
+    }
     Ok(iter)
 }

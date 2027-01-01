@@ -10,10 +10,9 @@ use std::{
     io::{self, BufWriter, Write as _},
     path::Path,
     slice::Chunks,
-    str::{FromStr, SplitAsciiWhitespace},
 };
 
-use crate::{Error, Model, Parameter, SolverType, format::general};
+use crate::{Error, Model, Parameter, SolverType, cnum::Scanner, format::general};
 
 impl Model {
     /// Write the model to a file that C LIBLINEAR can load.
@@ -90,11 +89,11 @@ impl Model {
     /// assert!(error.to_string().starts_with("Cannot read the model file."));
     /// ```
     pub fn load(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let text = fs::read_to_string(path).map_err(|source| Error::File {
+        let text = fs::read(path).map_err(|source| Error::File {
             action: "read the model file",
             source,
         })?;
-        Self::from_text(&text)
+        Self::from_bytes(&text)
     }
 
     /// Read a model from text. See [`Model::load`] for the rules.
@@ -111,63 +110,83 @@ impl Model {
     /// # Ok::<(), liblinear::Error>(())
     /// ```
     pub fn from_text(text: &str) -> Result<Self, Error> {
-        let mut words = text.split_ascii_whitespace();
+        Self::from_bytes(text.as_bytes())
+    }
+
+    /// Read a model as C `load_model` does, number by number.
+    fn from_bytes(text: &[u8]) -> Result<Self, Error> {
+        let mut input = Scanner::new(text);
         let mut solver = None;
-        let mut nr_class: Option<usize> = None;
-        let mut nr_feature: Option<usize> = None;
-        let mut bias: Option<f64> = None;
-        let mut rho: Option<f64> = None;
-        let mut labels = None;
+        let mut nr_class = None;
+        let mut nr_feature = None;
+        let mut bias = None;
+        let mut rho = None;
+        let mut labels: Option<Vec<i32>> = None;
         loop {
-            match words.next() {
-                Some("w") => break,
-                Some("solver_type") => {
-                    let name = words.next().unwrap_or("");
+            // As in C, the last one of two equal keys counts.
+            match input.word().ok_or_else(incomplete)? {
+                b"w" => break,
+                b"solver_type" => {
+                    let name = input.word().ok_or_else(incomplete)?;
+                    let name = std::str::from_utf8(name).unwrap_or_default();
                     let value = SolverType::from_name(name).ok_or_else(|| {
                         Error::input(0, "Use a solver_type name of LIBLINEAR in the model file.")
                     })?;
-                    set(&mut solver, value)?;
+                    solver = Some(value);
                 }
-                Some("nr_class") => set(&mut nr_class, value(&mut words)?)?,
-                Some("nr_feature") => set(&mut nr_feature, value(&mut words)?)?,
-                Some("bias") => set(&mut bias, value(&mut words)?)?,
-                Some("rho") => set(&mut rho, value(&mut words)?)?,
-                Some("label") => {
+                b"nr_class" => nr_class = Some(count(&mut input)?),
+                b"nr_feature" => nr_feature = Some(count(&mut input)?),
+                b"bias" => bias = Some(input.double().ok_or_else(no_number)?),
+                b"rho" => rho = Some(input.double().ok_or_else(no_number)?),
+                b"label" => {
                     let count = nr_class.ok_or_else(|| {
                         Error::input(0, "Put nr_class before label in the model file.")
                     })?;
                     let list = (0..count)
-                        .map(|_| value(&mut words))
+                        .map(|_| input.int().ok_or_else(no_number))
                         .collect::<Result<Vec<i32>, _>>()?;
-                    set(&mut labels, list)?;
+                    labels = Some(list);
                 }
-                Some(_) => {
+                _ => {
                     return Err(Error::input(
                         0,
                         "Remove the unknown key from the model file header.",
                     ));
                 }
-                None => return Err(incomplete()),
             }
         }
         let solver = solver.ok_or_else(incomplete)?;
-        let mut weights = Vec::new();
-        for word in words {
-            weights.push(parse(word)?);
+        let nr_class = nr_class.ok_or_else(incomplete)?;
+        if let Some(labels) = &mut labels {
+            // A later nr_class can be smaller. C then uses the first labels.
+            labels.truncate(nr_class);
         }
-        let model = Self {
+        let mut model = Self {
             parameter: Parameter::new(solver),
-            nr_class: nr_class.ok_or_else(incomplete)?,
+            nr_class,
             nr_feature: nr_feature.ok_or_else(incomplete)?,
             bias: bias.ok_or_else(incomplete)?,
-            rho,
+            // C reads rho for each solver and uses it for solver 21 only.
+            rho: rho.filter(|_| solver == SolverType::OneclassSvm),
             labels,
-            weights,
+            weights: Vec::new(),
             decision_values: Vec::new(),
             predictions: Vec::new(),
         };
+        // C ignores text after the last weight.
+        for _ in 0..model.width()? {
+            model.weights.push(input.double().ok_or_else(no_number)?);
+        }
         model.check_shape()?;
         Ok(model)
+    }
+
+    /// Return the count of weights.
+    fn width(&self) -> Result<usize, Error> {
+        self.nr_feature
+            .checked_add(usize::from(self.bias >= 0.0))
+            .and_then(|n| n.checked_mul(self.columns()))
+            .ok_or_else(Error::overflow)
     }
 
     fn header(&self) -> String {
@@ -190,7 +209,9 @@ impl Model {
             self.nr_feature,
             general(self.bias, 17)
         );
-        if let Some(rho) = self.rho {
+        if let Some(rho) = self.rho
+            && self.parameter.solver_type == SolverType::OneclassSvm
+        {
             let _ = writeln!(text, "rho {}", general(rho, 17));
         }
         text.push_str("w\n");
@@ -208,34 +229,19 @@ impl Model {
     // Check the fields that the solver needs, so that a scorer finds them.
     fn check_shape(&self) -> Result<(), Error> {
         let solver = self.parameter.solver_type;
-        if self.bias.is_nan() {
-            return Err(Error::input(0, "Set the model bias to a number."));
-        }
-        let width = self
-            .nr_feature
-            .checked_add(usize::from(self.bias >= 0.0))
-            .and_then(|n| n.checked_mul(self.columns()))
-            .ok_or_else(Error::overflow)?;
-        if self.nr_class == 0 || self.weights.len() != width {
+        if self.nr_class == 0 || self.weights.len() != self.width()? {
             return Err(size_error());
         }
-        if solver == SolverType::OneclassSvm {
-            if self.rho.is_none() {
-                return Err(Error::MissingRho);
-            }
-        } else if self.rho.is_some() {
-            return Err(Error::input(0, "Keep rho for solver 21 only."));
-        }
-        if solver.is_regression() || solver == SolverType::OneclassSvm {
-            if self.labels.is_some() || self.nr_class != 2 {
-                return Err(Error::input(
-                    0,
-                    "Use nr_class 2 and no label for a regression or one-class model.",
-                ));
-            }
-            return Ok(());
+        if solver == SolverType::OneclassSvm && self.rho.is_none() {
+            return Err(Error::MissingRho);
         }
         match &self.labels {
+            // C needs no labels for two classes of these solvers.
+            None if self.nr_class == 2
+                && (solver.is_regression() || solver == SolverType::OneclassSvm) =>
+            {
+                Ok(())
+            }
             None => Err(Error::MissingLabels),
             Some(labels) if labels.len() != self.nr_class => {
                 Err(Error::input(0, "Set one label for each class."))
@@ -268,23 +274,15 @@ fn push_row(text: &mut String, row: &[f64]) {
     text.push('\n');
 }
 
-fn set<T>(slot: &mut Option<T>, value: T) -> Result<(), Error> {
-    if slot.replace(value).is_some() {
-        return Err(Error::input(
-            0,
-            "Remove the repeated key from the model file header.",
-        ));
-    }
-    Ok(())
+/// Read a class or feature count with `%d`.
+fn count(input: &mut Scanner<'_>) -> Result<usize, Error> {
+    let value = input.int().ok_or_else(no_number)?;
+    // C has no defined result for a negative count.
+    usize::try_from(value).map_err(|_| no_number())
 }
 
-fn value<T: FromStr>(words: &mut SplitAsciiWhitespace<'_>) -> Result<T, Error> {
-    parse(words.next().ok_or_else(incomplete)?)
-}
-
-fn parse<T: FromStr>(word: &str) -> Result<T, Error> {
-    word.parse()
-        .map_err(|_| Error::input(0, "Replace the model file value with a valid number."))
+fn no_number() -> Error {
+    Error::input(0, "Replace the model file value with a valid number.")
 }
 
 fn incomplete() -> Error {

@@ -17,7 +17,8 @@ use std::{
 
 use crate::{
     Error, Feature, Model, Parameter, Problem, SolverType,
-    parallel::in_order,
+    format::general,
+    messages::{Fixed, jobs_in_order, progress, quietly, warning},
     rand::GlibcRand,
     train::{Data, Kept, fit, validate, validate_row_weights},
 };
@@ -137,12 +138,13 @@ fn predict_folds(
     folds: usize,
     threads: NonZeroUsize,
 ) -> Result<Vec<f64>, Error> {
+    check_row_count(problem, parameter.solver_type)?;
     let mut stream = GlibcRand::new(1)?;
     let order = random_order(problem.rows.len(), folds, &mut stream)?;
     let folds = split(problem, row_weights, &order, folds)?;
     let mut targets = vec![0.0; problem.rows.len()];
     if draws_no_random_numbers(parameter.solver_type) {
-        let predictions = in_order(threads, folds.len(), |i| {
+        let predictions = jobs_in_order(threads, folds.len(), |i| {
             let fold = folds.get(i).ok_or_else(|| Error::index(i, folds.len()))?;
             fold.predict(&fold.fit(parameter, &mut || 0)?)
         })?;
@@ -233,14 +235,13 @@ pub struct SearchStep {
 /// The search doubles C from a small value and scores each step with
 /// cross-validation. Each fit starts from the weights of the step before.
 /// `start_c` and `start_p` replace the start values that the data gives.
+/// A start value of zero or less counts as `None`, as in C.
 /// Solvers 0 and 2 do not use `start_p`.
 ///
 /// # Errors
 ///
-/// Returns an error for another solver, for a start value that is not a
-/// positive finite number, and for fewer than two folds or two rows.
-/// Returns an error if the size of the features leaves no usable start value,
-/// or if no step of solver 11 has a finite error.
+/// Returns an error for another solver and for fewer than two folds or two rows.
+/// Returns an error if no step of solver 11 has a finite error.
 /// Returns the same input errors as [`train`](crate::train()).
 ///
 /// ```
@@ -309,22 +310,16 @@ pub fn find_parameters_with_threads(
             ));
         }
     };
-    if [start_c, start_p]
-        .iter()
-        .flatten()
-        .any(|value| !value.is_finite() || *value <= 0.0)
-    {
-        return Err(Error::input(
-            0,
-            "Set each start value to a finite number greater than zero.",
-        ));
-    }
+    // C takes a start value of zero or less as "not given".
+    let given = |value: Option<f64>| value.filter(|value| value.is_nan() || *value > 0.0);
+    let (start_c, start_p) = (given(start_c), given(start_p));
     // The search supplies the initial weights.
     let trial = Parameter {
         init_sol: None,
         ..parameter.clone()
     };
     validate(problem, &trial)?;
+    check_row_count(problem, parameter.solver_type)?;
     let mut stream = GlibcRand::new(1)?;
     let order = random_order(problem.rows.len(), folds, &mut stream)?;
     let folds = split(problem, None, &order, folds)?;
@@ -355,16 +350,17 @@ pub fn find_parameters_with_threads(
             paths: vec![path],
         });
     }
-    let largest_p = problem
-        .labels
-        .iter()
-        .fold(0.0_f64, |largest, label| largest.max(label.abs()));
+    let largest_p = problem.labels.iter().fold(0.0_f64, |largest, label| {
+        // The C comparison, which also decides for a target that is NaN.
+        let size = label.abs();
+        if largest > size { largest } else { size }
+    });
     let mut best: Option<(f64, SearchStep)> = None;
     let widths: Vec<f64> = (0..=first_p_step(start_p, largest_p))
         .rev()
         .map(|i| f64::from(i) * largest_p / f64::from(P_STEPS))
         .collect();
-    let paths = in_order(threads, widths.len(), |i| {
+    let paths = jobs_in_order(threads, widths.len(), |i| {
         let p = *widths.get(i).ok_or_else(|| Error::index(i, widths.len()))?;
         let trial = Parameter { p, ..trial.clone() };
         let start = start_c.unwrap_or_else(|| smallest_c(problem, &trial));
@@ -481,14 +477,28 @@ fn get<T>(items: &[T], index: usize) -> Result<&T, Error> {
         .ok_or_else(|| Error::index(index, items.len()))
 }
 
+fn too_few() -> Error {
+    Error::input(0, "Use at least two folds and two data rows.")
+}
+
+/// A classifier needs a row to train on in each fold. C fits a regression or
+/// one-class model without rows.
+fn check_row_count(problem: &Problem, solver: SolverType) -> Result<(), Error> {
+    let without_rows = solver.is_regression() || solver == SolverType::OneclassSvm;
+    if problem.rows.len() < 2 && !without_rows {
+        return Err(too_few());
+    }
+    Ok(())
+}
+
 /// Return the row places in the random order of C.
 pub(crate) fn random_order(
     count: usize,
     folds: usize,
     stream: &mut GlibcRand,
 ) -> Result<Vec<usize>, Error> {
-    if folds < 2 || count < 2 {
-        return Err(Error::input(0, "Use at least two folds and two data rows."));
+    if folds < 2 || count == 0 {
+        return Err(too_few());
     }
     let mut order: Vec<usize> = (0..count).collect();
     for i in 0..count {
@@ -508,6 +518,11 @@ fn split<'a>(
     folds: usize,
 ) -> Result<Vec<Fold<'a>>, Error> {
     let count = order.len();
+    if folds > count {
+        warning(format_args!(
+            "WARNING: # folds > # data. Will use # folds = # data instead (i.e., leave-one-out cross validation)\n"
+        ));
+    }
     let folds = folds.min(count);
     let start = |i: usize| {
         i.checked_mul(count)
@@ -573,20 +588,16 @@ fn search_c(
     largest: f64,
     threads: NonZeroUsize,
 ) -> Result<SearchPath, Error> {
+    // `min` takes the limit for a start that is not a number, as in C.
     let mut c = start.min(largest);
-    if c.is_nan() || c <= 0.0 {
-        return Err(Error::input(
-            0,
-            "The features are too large to choose a start value for C. Scale the features.",
-        ));
-    }
+    let regression = parameter.solver_type.is_regression();
     let mut targets = vec![0.0; problem.rows.len()];
     // One job uses each entry, so no thread waits for a lock.
     let previous: Vec<Mutex<Option<Vec<f64>>>> = folds.iter().map(|_| Mutex::default()).collect();
     let mut unchanged = 0_u32;
     let mut steps = Vec::new();
     while c <= largest {
-        let fits = in_order(threads, folds.len(), |i| {
+        let fits = jobs_in_order(threads, folds.len(), |i| {
             let (Some(fold), Some(weights)) = (folds.get(i), previous.get(i)) else {
                 return Err(Error::index(i, folds.len()));
             };
@@ -597,7 +608,7 @@ fn search_c(
                 ..parameter.clone()
             };
             // The primal solvers of the search do not draw random numbers.
-            let model = fold.fit(&trial, &mut || 0)?;
+            let model = quietly(|| fold.fit(&trial, &mut || 0))?;
             let predictions = fold.predict(&model)?;
             let changed = trial.init_sol.is_some_and(|old| {
                 let mut difference = 0.0;
@@ -614,10 +625,24 @@ fn search_c(
             fold.store(predictions, &mut targets)?;
             changed |= fold_changed;
         }
-        steps.push(SearchStep {
+        let step = SearchStep {
             c,
             score: score(parameter.solver_type, &targets, &problem.labels),
-        });
+        };
+        steps.push(step);
+        let exponent = Fixed(c.ln() / 2.0_f64.ln(), 2);
+        if regression {
+            progress(format_args!(
+                "log2c={exponent:7}\tp={:7}\tMean squared error={}\n",
+                Fixed(parameter.p, 2),
+                general(step.score, 6)
+            ));
+        } else {
+            progress(format_args!(
+                "log2c={exponent:7}\trate={}\n",
+                general(100.0 * step.score, 6)
+            ));
+        }
         // C counts the first step as unchanged too, because it has no old weights.
         unchanged = if changed {
             0
@@ -628,6 +653,9 @@ fn search_c(
             break;
         }
         c *= 2.0;
+    }
+    if c > largest {
+        progress(format_args!("WARNING: maximum C reached.\n"));
     }
     Ok(SearchPath {
         p: None,
