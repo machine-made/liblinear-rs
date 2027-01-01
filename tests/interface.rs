@@ -590,7 +590,8 @@ fn a_model_without_features_scores_any_class_count() {
     model.nr_class = usize::MAX;
     let error = model.decision_values(&problem).unwrap_err();
     assert_eq!(error.to_string(), Error::Overflow.to_string());
-    assert!(model.predict(&problem).is_err());
+    let error = model.predict(&problem).unwrap_err();
+    assert_eq!(error.to_string(), Error::Overflow.to_string());
     problem.rows.clear();
     problem.labels.clear();
     assert_eq!(model.decision_values(&problem).unwrap().len(), 0);
