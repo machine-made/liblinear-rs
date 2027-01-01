@@ -3,7 +3,7 @@
 [![CI](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/machine-made/liblinear-rs/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/rust-liblinear.svg)](https://crates.io/crates/rust-liblinear)
 [![docs.rs](https://img.shields.io/docsrs/rust-liblinear)](https://docs.rs/rust-liblinear)
-[![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](Cargo.toml)
+[![Rust](https://img.shields.io/badge/Rust-1.101%2B-blue.svg)](Cargo.toml)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
 `liblinear-rs` is a pure Rust port of [LIBLINEAR](https://www.csie.ntu.edu.tw/~cjlin/liblinear/)
@@ -220,7 +220,7 @@ pair, the method and the limits.
 
 ## Build and test
 
-Use the stable Rust toolchain. Edition 2024.
+Use the latest stable Rust, now 1.101. Edition 2024.
 
 ```sh
 cargo fmt --all -- --check
