@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fixed a panic in `Model::decision_values` and `Model::predict` for a hand-made model without features and with a class count that does not fit in memory. They return an error now, or an empty list if the data has no rows. Version 0.1.0 has this fault. Models from `train` or from a file cannot reach it
+- Raised the minimum Rust version from 1.88 to 1.101. The crate supports only the latest stable Rust from now on, and the minimum rises with each new stable release. Cargo refuses to build this version with an older Rust. Version 0.1.0 still builds with Rust 1.88
 
 ## 0.1.0
 

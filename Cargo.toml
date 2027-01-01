@@ -3,7 +3,7 @@
 name = "rust-liblinear"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.101"
 license = "BSD-3-Clause"
 description = "A pure Rust port of LIBLINEAR: linear SVM, logistic regression, support vector regression and one-class SVM"
 repository = "https://github.com/machine-made/liblinear-rs"

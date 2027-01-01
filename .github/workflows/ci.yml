@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.run_attempt == '1' && github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -43,18 +47,3 @@ jobs:
           # A pull request compares with its base, a push with the commit before.
           SEMVER_BASELINE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
         run: mise run check
-
-  # The job reads the version from Cargo.toml.
-  # `cargo +VERSION` is needed: rust-toolchain.toml wins over the default that the action sets.
-  msrv:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Test on the minimum Rust version
-        run: |
-          version="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
-          rustup toolchain install "$version" --profile minimal
-          cargo "+$version" --version
-          cargo "+$version" test --locked --all-features

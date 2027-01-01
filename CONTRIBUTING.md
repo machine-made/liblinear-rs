@@ -19,7 +19,10 @@ steps. The saved C results were made with `g++` 13.3 and glibc 2.39, as on Ubunt
 FMA instructions by default, and a processor for which glibc picks another `exp` or
 `log`. In that case, run the gate on Ubuntu 24.04 and a processor with FMA. Do not
 change the saved results.
-The task stops at the first failure. The `msrv` job stays on CI only.
+The task stops at the first failure.
+
+The crate supports only the latest stable Rust. After a new stable release, raise
+`rust-version` in `Cargo.toml` and `fuzz/Cargo.toml`, and the version in the README.
 
 ## Port code
 
