@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed a panic in `Model::decision_values` and `Model::predict` for a hand-made model without features and with a class count that does not fit in memory. They return an error now, or an empty list if the data has no rows. Version 0.1.0 has this fault. Models from `train` or from a file cannot reach it
+
 ## 0.1.0
 
 The first release on crates.io.

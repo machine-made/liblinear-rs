@@ -249,7 +249,16 @@ impl Model {
             .weights
             .get(..width)
             .ok_or_else(|| Error::range(width, self.weights.len()))?;
-        let mut values = vec![0.0; columns];
+        let mut rows = rows.peekable();
+        if rows.peek().is_none() {
+            return Ok(());
+        }
+        // A model without features needs no weights, so `columns` can be any number here.
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(columns)
+            .map_err(|_| Error::overflow())?;
+        values.resize(columns, 0.0);
         for row in rows {
             values.fill(0.0);
             if columns != 0 {

@@ -582,6 +582,22 @@ fn a_test_file_can_have_more_features_than_the_model() {
 }
 
 #[test]
+fn a_model_without_features_scores_any_class_count() {
+    let text = "solver_type MCSVM_CS\nnr_class 2\nlabel 1 -1\nnr_feature 0\nbias -1\nw\n";
+    let mut model = Model::from_text(text).unwrap();
+    let mut problem = parse_libsvm("1 1:1\n", -1.0).unwrap();
+    assert_eq!(model.decision_values(&problem).unwrap(), [[0.0, 0.0]]);
+    model.nr_class = usize::MAX;
+    let error = model.decision_values(&problem).unwrap_err();
+    assert_eq!(error.to_string(), Error::Overflow.to_string());
+    assert!(model.predict(&problem).is_err());
+    problem.rows.clear();
+    problem.labels.clear();
+    assert_eq!(model.decision_values(&problem).unwrap().len(), 0);
+    assert_eq!(model.predict(&problem).unwrap().len(), 0);
+}
+
+#[test]
 fn damaged_model_files_return_errors() {
     let good = "solver_type L2R_LR\nnr_class 2\nlabel 1 -1\nnr_feature 2\nbias 1\nw\n1 \n2 \n3 \n";
     assert!(Model::from_text(good).is_ok());
