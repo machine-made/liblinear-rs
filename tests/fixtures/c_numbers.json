@@ -1,0 +1,153 @@
+{
+  "glibc": "glibc 2.44",
+  "conversion": "fscanf %lf%n",
+  "cases": [
+    {
+      "text": "nan(99999999999999999999)",
+      "accepted_length": 25,
+      "consumed_length": 25,
+      "value_bits": "7fffffffffffffff",
+      "leftover": ""
+    },
+    {
+      "text": "nan(0x1ffffffffffffffff)",
+      "accepted_length": 24,
+      "consumed_length": 24,
+      "value_bits": "7fffffffffffffff",
+      "leftover": ""
+    },
+    {
+      "text": "nan(02000000000000000000000)",
+      "accepted_length": 28,
+      "consumed_length": 28,
+      "value_bits": "7fffffffffffffff",
+      "leftover": ""
+    },
+    {
+      "text": "nan(010)",
+      "accepted_length": 8,
+      "consumed_length": 8,
+      "value_bits": "7ff8000000000008",
+      "leftover": ""
+    },
+    {
+      "text": "nan(a b)",
+      "accepted_length": null,
+      "consumed_length": 5,
+      "value_bits": null,
+      "leftover": " b)"
+    },
+    {
+      "text": "nan()",
+      "accepted_length": 5,
+      "consumed_length": 5,
+      "value_bits": "7ff8000000000000",
+      "leftover": ""
+    },
+    {
+      "text": "nan(1",
+      "accepted_length": null,
+      "consumed_length": 5,
+      "value_bits": null,
+      "leftover": ""
+    },
+    {
+      "text": "infi",
+      "accepted_length": null,
+      "consumed_length": 4,
+      "value_bits": null,
+      "leftover": ""
+    },
+    {
+      "text": "0x",
+      "accepted_length": null,
+      "consumed_length": 2,
+      "value_bits": null,
+      "leftover": ""
+    },
+    {
+      "text": "1e5x",
+      "accepted_length": 3,
+      "consumed_length": 3,
+      "value_bits": "40f86a0000000000",
+      "leftover": "x"
+    },
+    {
+      "text": "1.5.2",
+      "accepted_length": 3,
+      "consumed_length": 3,
+      "value_bits": "3ff8000000000000",
+      "leftover": ".2"
+    },
+    {
+      "text": "nan(",
+      "accepted_length": null,
+      "consumed_length": 4,
+      "value_bits": null,
+      "leftover": ""
+    },
+    {
+      "text": "nan(1)",
+      "accepted_length": 6,
+      "consumed_length": 6,
+      "value_bits": "7ff8000000000001",
+      "leftover": ""
+    },
+    {
+      "text": "-nan(1)",
+      "accepted_length": 7,
+      "consumed_length": 7,
+      "value_bits": "fff8000000000001",
+      "leftover": ""
+    },
+    {
+      "text": "nan(0x8)",
+      "accepted_length": 8,
+      "consumed_length": 8,
+      "value_bits": "7ff8000000000008",
+      "leftover": ""
+    },
+    {
+      "text": "0x.",
+      "accepted_length": null,
+      "consumed_length": 3,
+      "value_bits": null,
+      "leftover": ""
+    },
+    {
+      "text": "-0x.p1",
+      "accepted_length": null,
+      "consumed_length": 4,
+      "value_bits": null,
+      "leftover": "p1"
+    },
+    {
+      "text": "0x1p",
+      "accepted_length": null,
+      "consumed_length": 4,
+      "value_bits": null,
+      "leftover": ""
+    },
+    {
+      "text": "1e",
+      "accepted_length": null,
+      "consumed_length": 2,
+      "value_bits": null,
+      "leftover": ""
+    },
+    {
+      "text": "1e+",
+      "accepted_length": null,
+      "consumed_length": 3,
+      "value_bits": null,
+      "leftover": ""
+    },
+    {
+      "text": "-1e-",
+      "accepted_length": null,
+      "consumed_length": 4,
+      "value_bits": null,
+      "leftover": ""
+    }
+  ]
+}

@@ -154,6 +154,7 @@ enum Stop {
     CUsage(Option<Vec<u8>>),
     /// The text that C prints.
     AsC(String),
+    AsCBytes(Vec<u8>),
     Failed(Error),
     Output(io::Error),
 }
@@ -243,6 +244,12 @@ fn run(
             let _ = out.flush();
             return ExitCode::FAILURE;
         }
+        Err(Stop::AsCBytes(text)) => {
+            let _ = err.write_all(&text);
+            let _ = err.write_all(b"\n");
+            let _ = out.flush();
+            return ExitCode::FAILURE;
+        }
     };
     match written.and_then(|()| out.flush()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -269,37 +276,42 @@ fn show_warnings(message: Message<'_>) {
 
 /// Explain an error in a data file after the line that C prints.
 fn data_error(path: &OsStr, error: Error) -> Stop {
+    if matches!(error, Error::File { .. }) {
+        return Stop::AsCBytes(cannot_open_bytes("input", path));
+    }
     let text = match &error {
         Error::InvalidInput { line: 1.., .. } => match &error {
             Error::InvalidInput { line, .. } => format!("Wrong input format at line {line}"),
             _ => String::new(),
         },
-        Error::File { .. } => cannot_open("input", path),
         _ => return Stop::Failed(error),
     };
     Stop::AsC(text)
 }
 
-fn cannot_open(kind: &str, path: &OsStr) -> String {
-    format!("can't open {kind} file {}", path.to_string_lossy())
+fn cannot_open_bytes(kind: &str, path: &OsStr) -> Vec<u8> {
+    let mut text = format!("can't open {kind} file ").into_bytes();
+    text.extend_from_slice(path.as_encoded_bytes());
+    text
 }
 
 /// C prints a model parse error before `predict` reports that it could not
 /// open the model. Keep that order for files whose contents are malformed.
-fn model_error_line(path: &Path, error: &Error) -> Option<String> {
+fn model_error_line(path: &Path, error: &Error) -> Option<Vec<u8>> {
     let Error::InvalidInput { message, .. } = error else {
         return None;
     };
     if *message == "Use a solver_type name of LIBLINEAR in the model file." {
-        return Some("unknown solver type.\n".to_owned());
+        return Some(b"unknown solver type.\n".to_vec());
     }
-    if *message == "Remove the unknown key from the model file header."
+    if (*message == "Remove the unknown key from the model file header."
+        || *message == "Put nr_class before label in the model file.")
         && let Ok(text) = fs::read(path)
     {
         let mut input = Scanner::new(&text);
         let mut classes = 0;
         while let Some(word) = input.word() {
-            match word {
+            match word.split(|&b| b == 0).next().unwrap_or_default() {
                 b"solver_type" => {
                     input.word()?;
                 }
@@ -317,15 +329,15 @@ fn model_error_line(path: &Path, error: &Error) -> Option<String> {
                 }
                 b"w" => break,
                 other => {
-                    return Some(format!(
-                        "unknown text in model file: [{}]\n",
-                        String::from_utf8_lossy(other)
-                    ));
+                    let mut line = b"unknown text in model file: [".to_vec();
+                    line.extend_from_slice(other.split(|&b| b == 0).next().unwrap_or_default());
+                    line.extend_from_slice(b"]\n");
+                    return Some(line);
                 }
             }
         }
     }
-    Some("ERROR: fscanf failed to read the model\n".to_owned())
+    Some(b"ERROR: fscanf failed to read the model\n".to_vec())
 }
 
 /// Walk through options. The first word without a dash ends them.
@@ -724,10 +736,13 @@ fn predict_command(
     let [_, model_path, output, ..] = options.rest else {
         return Err(Stop::AsC("missing model or output file".to_owned()));
     };
-    let file = File::create(output).map_err(|_| Stop::AsC(cannot_open("output", output)))?;
+    let file =
+        File::create(output).map_err(|_| Stop::AsCBytes(cannot_open_bytes("output", output)))?;
     let model = Model::load(model_path).map_err(|error| {
         let line = model_error_line(Path::new(model_path), &error).unwrap_or_default();
-        Stop::AsC(format!("{line}{}", cannot_open("model", model_path)))
+        let mut text = line;
+        text.extend_from_slice(&cannot_open_bytes("model", model_path));
+        Stop::AsCBytes(text)
     })?;
     if probability && !model.parameter.solver_type.has_probability() {
         return Err(Stop::AsC(
@@ -784,7 +799,7 @@ fn write_predictions(
     let mut file = BufWriter::new(file);
     if let Some(rows) = probabilities {
         write!(file, "labels")?;
-        for label in model.labels.iter().flatten() {
+        for label in model.labels.iter().flatten().take(model.nr_class) {
             write!(file, " {label}")?;
         }
         writeln!(file)?;
@@ -876,7 +891,20 @@ fn quote(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::quote;
+    use super::{quote, run_train};
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_file_name_keeps_raw_bytes() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+        let path = OsString::from_vec(vec![0xff]);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = run_train(&[path], &mut out, &mut err);
+        assert_eq!(status, std::process::ExitCode::FAILURE);
+        assert_eq!(err, b"can't open input file \xff\n");
+    }
 
     #[test]
     #[expect(clippy::unwrap_used, reason = "The test reads its own text")]

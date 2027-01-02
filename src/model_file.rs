@@ -79,6 +79,8 @@ impl Model {
     /// The file does not hold the training options.
     /// The parameter field gets the C defaults for the solver.
     /// The training scores and predictions are empty.
+    /// A negative `nr_feature` with negative bias loads as zero features:
+    /// C reads no weights in this case, and its decision values are zero.
     ///
     /// # Errors
     ///
@@ -124,10 +126,17 @@ impl Model {
         let mut labels: Option<Vec<i32>> = None;
         loop {
             // As in C, the last one of two equal keys counts.
-            match input.word().ok_or_else(incomplete)? {
+            match input
+                .word()
+                .ok_or_else(incomplete)?
+                .split(|&b| b == 0)
+                .next()
+                .unwrap_or_default()
+            {
                 b"w" => break,
                 b"solver_type" => {
                     let name = input.word().ok_or_else(incomplete)?;
+                    let name = name.split(|&b| b == 0).next().unwrap_or_default();
                     let name = std::str::from_utf8(name).unwrap_or_default();
                     let value = SolverType::from_name(name).ok_or_else(|| {
                         Error::input(0, "Use a solver_type name of LIBLINEAR in the model file.")
@@ -157,14 +166,22 @@ impl Model {
         }
         let solver = solver.ok_or_else(incomplete)?;
         let nr_class = nr_class.ok_or_else(incomplete)?;
+        let nr_feature = nr_feature.ok_or_else(incomplete)?;
+        if nr_feature < 0 && nr_class > 0 && bias.is_some_and(|value| value >= 0.0) {
+            // C reads past its empty weight array during prediction.
+            return Err(size_error());
+        }
+        let nr_class = usize::try_from(nr_class).unwrap_or(0);
         if let Some(labels) = &mut labels {
             // A later nr_class can be smaller. C then uses the first labels.
-            labels.truncate(nr_class);
+            if nr_class > 0 {
+                labels.truncate(nr_class);
+            }
         }
         let mut model = Self {
             parameter: Parameter::new(solver),
             nr_class,
-            nr_feature: nr_feature.ok_or_else(incomplete)?,
+            nr_feature: usize::try_from(nr_feature).unwrap_or(0),
             bias: bias.ok_or_else(incomplete)?,
             // C reads rho for each solver and uses it for solver 21 only.
             rho: rho.filter(|_| solver == SolverType::OneclassSvm),
@@ -229,8 +246,13 @@ impl Model {
     // Check the fields that the solver needs, so that a scorer finds them.
     fn check_shape(&self) -> Result<(), Error> {
         let solver = self.parameter.solver_type;
-        if self.nr_class == 0 || self.weights.len() != self.width()? {
+        if self.weights.len() != self.width()? {
             return Err(size_error());
+        }
+        if self.nr_class == 0 {
+            // C's zero/negative weight-loop bound loads no weights. Missing
+            // labels or one-class decision values are checked when scored.
+            return Ok(());
         }
         if solver == SolverType::OneclassSvm && self.rho.is_none() {
             return Err(Error::MissingRho);
@@ -243,7 +265,7 @@ impl Model {
                 Ok(())
             }
             None => Err(Error::MissingLabels),
-            Some(labels) if labels.len() != self.nr_class => {
+            Some(labels) if labels.len() < self.nr_class && self.width()? > 0 => {
                 Err(Error::input(0, "Set one label for each class."))
             }
             Some(_) => Ok(()),
@@ -275,10 +297,8 @@ fn push_row(text: &mut String, row: &[f64]) {
 }
 
 /// Read a class or feature count with `%d`.
-fn count(input: &mut Scanner<'_>) -> Result<usize, Error> {
-    let value = input.int().ok_or_else(no_number)?;
-    // C has no defined result for a negative count.
-    usize::try_from(value).map_err(|_| no_number())
+fn count(input: &mut Scanner<'_>) -> Result<i32, Error> {
+    input.int().ok_or_else(no_number)
 }
 
 fn no_number() -> Error {
