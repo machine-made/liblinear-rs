@@ -167,7 +167,7 @@ impl Model {
         let solver = solver.ok_or_else(incomplete)?;
         let nr_class = nr_class.ok_or_else(incomplete)?;
         let nr_feature = nr_feature.ok_or_else(incomplete)?;
-        if nr_feature < 0 && bias.is_some_and(|value| value >= 0.0) {
+        if nr_feature < 0 && nr_class > 0 && bias.is_some_and(|value| value >= 0.0) {
             // C reads past its empty weight array during prediction.
             return Err(size_error());
         }
@@ -250,18 +250,9 @@ impl Model {
             return Err(size_error());
         }
         if self.nr_class == 0 {
-            // C retains labels read before a later negative nr_class and uses
-            // label[0], while its negative weight-loop bound reads no weights.
-            return if solver != SolverType::OneclassSvm
-                && self
-                    .labels
-                    .as_ref()
-                    .is_some_and(|labels| !labels.is_empty())
-            {
-                Ok(())
-            } else {
-                Err(size_error())
-            };
+            // C's zero/negative weight-loop bound loads no weights. Missing
+            // labels or one-class decision values are checked when scored.
+            return Ok(());
         }
         if solver == SolverType::OneclassSvm && self.rho.is_none() {
             return Err(Error::MissingRho);
@@ -274,7 +265,7 @@ impl Model {
                 Ok(())
             }
             None => Err(Error::MissingLabels),
-            Some(labels) if labels.len() != self.nr_class => {
+            Some(labels) if labels.len() < self.nr_class && self.width()? > 0 => {
                 Err(Error::input(0, "Set one label for each class."))
             }
             Some(_) => Ok(()),

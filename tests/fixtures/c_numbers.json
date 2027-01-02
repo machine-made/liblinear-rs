@@ -3,6 +3,27 @@
   "conversion": "fscanf %lf%n",
   "cases": [
     {
+      "text": "nan(99999999999999999999)",
+      "accepted_length": 25,
+      "consumed_length": 25,
+      "value_bits": "7fffffffffffffff",
+      "leftover": ""
+    },
+    {
+      "text": "nan(0x1ffffffffffffffff)",
+      "accepted_length": 24,
+      "consumed_length": 24,
+      "value_bits": "7fffffffffffffff",
+      "leftover": ""
+    },
+    {
+      "text": "nan(02000000000000000000000)",
+      "accepted_length": 28,
+      "consumed_length": 28,
+      "value_bits": "7fffffffffffffff",
+      "leftover": ""
+    },
+    {
       "text": "nan(010)",
       "accepted_length": 8,
       "consumed_length": 8,

@@ -799,7 +799,7 @@ fn write_predictions(
     let mut file = BufWriter::new(file);
     if let Some(rows) = probabilities {
         write!(file, "labels")?;
-        for label in model.labels.iter().flatten() {
+        for label in model.labels.iter().flatten().take(model.nr_class) {
             write!(file, " {label}")?;
         }
         writeln!(file)?;

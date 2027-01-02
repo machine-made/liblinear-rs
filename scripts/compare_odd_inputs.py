@@ -497,6 +497,20 @@ KNOWN = {
         "DIFF",
         "C casts a NaN, infinite or out-of-range class label to int (undefined)",
     ),
+    **{
+        "later class -1 feature %s solver ONECLASS_SVM prob False" % feature: (
+            "C-CRASH",
+            "C accesses a decision value outside its empty array",
+        )
+        for feature in ("-1", "0", "2")
+    },
+    **{
+        "later class 0 feature %s solver ONECLASS_SVM prob False" % feature: (
+            "DIFF",
+            "C accesses a decision value outside its empty array",
+        )
+        for feature in ("-1", "0", "2")
+    },
 }
 
 
@@ -970,7 +984,84 @@ for n in range(1500):
         lines.append("solver_type L2R_LR")
     lines.extend(["nr_feature 2", "bias -1", "w", "0.5", "0.25"])
     t("random model header %04d" % n, m="\n".join(lines) + "\n")
+for n in range(1500):
+    rng = random.Random(695300 + n)
+    solver = rng.choice(
+        (
+            "L2R_LR",
+            "L2R_LR_DUAL",
+            "L1R_LR",
+            "L2R_L2LOSS_SVC_DUAL",
+            "MCSVM_CS",
+            "L2R_L2LOSS_SVR",
+            "ONECLASS_SVM",
+        )
+    )
+    first = rng.randint(-5, 4)
+    later = rng.randint(-5, 4)
+    feature = rng.choice((-1, 0, 2)) if later <= 2 else 0
+    bias = rng.choice((-1, 0, 1)) if later <= 0 else -1
+    if feature < 0 and later > 0:
+        bias = -1
+    probability = rng.choice((False, True))
+    if later > 2:
+        probability = False
+    if solver == "ONECLASS_SVM" and later <= 0:
+        probability = True
+    header = [
+        "solver_type " + solver,
+        "nr_class " + str(first),
+        "nr_class 2",
+        "label 1 -1",
+        "nr_class " + str(later),
+        "nr_feature " + str(feature),
+        "bias " + str(bias),
+    ]
+    if solver == "ONECLASS_SVM":
+        header.append("rho 0.3")
+    header.extend(("w",) + ("0",) * 12)
+    t(
+        "random wide header %04d" % n,
+        m="\n".join(header) + "\n",
+        p=["-b", "1"] if probability else [],
+    )
 t("model second negative class", m=M.replace("w\n", "nr_class -1\nw\n"))
+for count in ("-1", "0"):
+    for feature in ("-1", "0", "2"):
+        for solver in (
+            "L2R_LR",
+            "L2R_L2LOSS_SVC_DUAL",
+            "MCSVM_CS",
+            "L2R_L2LOSS_SVR",
+            "ONECLASS_SVM",
+            "L1R_LR",
+            "L2R_LR_DUAL",
+        ):
+            header = (
+                M.replace("L2R_LR", solver)
+                .replace("nr_feature 2", "nr_feature " + feature)
+                .replace("w\n", "nr_class " + count + "\nw\n")
+            )
+            if solver == "ONECLASS_SVM":
+                header = header.replace("bias -1", "rho 0.3\nbias -1")
+            for probability in (False, True):
+                t(
+                    "later class %s feature %s solver %s prob %s"
+                    % (count, feature, solver, probability),
+                    m=header,
+                    p=["-b", "1"] if probability else [],
+                )
+t(
+    "later larger class no weights",
+    m=M.replace("nr_feature 2", "nr_feature 0").replace("w\n", "nr_class 3\nw\n"),
+)
+t(
+    "later negative no labels probability",
+    m=M.replace("L2R_LR", "L2R_L2LOSS_SVC_DUAL")
+    .replace("label 1 -1\n", "")
+    .replace("nr_class 2", "nr_class -1"),
+    p=["-b", "1"],
+)
 t(
     "model second negative class regression",
     m=M.replace("L2R_LR", "L2R_L2LOSS_SVR").replace("w\n", "nr_class -1\nw\n"),
@@ -982,6 +1073,15 @@ t(
     ),
 )
 t("num mbias nan(010)", m=M.replace("bias -1", "bias nan(010)"))
+for payload in (
+    "99999999999999999999",
+    "0x1ffffffffffffffff",
+    "02000000000000000000000",
+):
+    t(
+        "num mbias oversized nan " + payload,
+        m=M.replace("bias -1", "bias nan(" + payload + ")"),
+    )
 # The exit code can't tell a failed request for memory from a crash. So a small library in front of
 # malloc writes to the file MEMORY_LOG when a request fails. It changes no result. A request above
 # 2^46 bytes is left out: it is an error of the program and fails with any limit.

@@ -140,17 +140,23 @@ fn unsigned(body: &[u8]) -> Found<f64> {
         let named = tail.first() == Some(&b'(') && tail.get(close) == Some(&b')');
         let payload = if named { part(tail, 1, close) } else { &[] };
         let number = if payload.starts_with(b"0x") || payload.starts_with(b"0X") {
-            u64::from_str_radix(
-                std::str::from_utf8(rest(payload, 2)).unwrap_or_default(),
-                16,
-            )
-            .ok()
+            let digits = std::str::from_utf8(rest(payload, 2)).unwrap_or_default();
+            u64::from_str_radix(digits, 16).ok().or_else(|| {
+                (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .then_some(u64::MAX)
+            })
         } else if payload.first() == Some(&b'0') && payload.len() > 1 {
-            u64::from_str_radix(std::str::from_utf8(payload).unwrap_or_default(), 8).ok()
+            let digits = std::str::from_utf8(payload).unwrap_or_default();
+            u64::from_str_radix(digits, 8).ok().or_else(|| {
+                (!digits.is_empty() && digits.bytes().all(|b| matches!(b, b'0'..=b'7')))
+                    .then_some(u64::MAX)
+            })
         } else {
-            std::str::from_utf8(payload)
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok())
+            let digits = std::str::from_utf8(payload).unwrap_or_default();
+            digits.parse::<u64>().ok().or_else(|| {
+                (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+                    .then_some(u64::MAX)
+            })
         };
         let bits = 0x7ff8_0000_0000_0000 | number.unwrap_or(0) & 0x0007_ffff_ffff_ffff;
         return word(
