@@ -212,22 +212,13 @@ rows of a class that lies between others, so they hold little to fit.
 
 | Input or output | C | Rust |
 | --- | --- | --- |
-| Data value: text after the last pair, hexadecimal, infinite or NaN | Accepted or ignored | Accepted or ignored as in C |
-| Data value so small that `strtod` reports a range error | Error | Error |
 | Training data with no row | Undefined | Error |
-| Model file: repeated keys or text after the weights | Last key counts, or text ignored | Last key counts, or text ignored |
 | Model file: missing key or sizes that do not agree | Undefined or invalid | Error |
 | Model file: training options | Not set | C defaults of the solver |
 | `cross_validation` with fewer than 2 folds or rows | Undefined | Error |
-| Training that ends with a model weight that is infinite or NaN, as solver 7 with `-c 1e-322` | A model with these weights | A model with these weights |
-| `find_parameters`: features so large that the first C is 0 | Trains with C = 0 | Error |
 | `find_parameters`: solver 11, `start_p` given, all targets zero | Undefined cast | Starts at the last of the 20 steps |
 | `find_parameters`: another solver | No result | Error |
-| Commands: option value that is not a number | Read as 0 | Read as 0 |
-| Commands: solver progress during `train` | Printed without `-q` | Printed without `-q` |
 | Commands: text of warnings and errors | Its own | C's wording for C options and file errors; Rust-only options have their own errors |
-| `predict_probability`: not two classes, all probabilities too small for a number | NaN in the row | NaN in the row |
-| `predict` without data rows | Prints `-nan%` | Error |
 
 ## Bounds errors
 
