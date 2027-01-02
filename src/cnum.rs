@@ -112,7 +112,7 @@ pub(crate) fn strtod(text: &[u8]) -> Found<f64> {
     let start = space.saturating_add(width);
     let body = rest(text, start);
     let mut found = unsigned(body);
-    if negative {
+    if negative && found.length > 0 {
         found.value = -found.value;
     }
     if found.length > 0 {
@@ -138,7 +138,23 @@ fn unsigned(body: &[u8]) -> Found<f64> {
         let name = skip(rest(tail, 1), |b| b.is_ascii_alphanumeric() || b == b'_');
         let close = name.saturating_add(1);
         let named = tail.first() == Some(&b'(') && tail.get(close) == Some(&b')');
-        return word(f64::NAN, if named { close.saturating_add(4) } else { 3 });
+        let payload = if named { part(tail, 1, close) } else { &[] };
+        let number = if payload.starts_with(b"0x") || payload.starts_with(b"0X") {
+            u64::from_str_radix(
+                std::str::from_utf8(rest(payload, 2)).unwrap_or_default(),
+                16,
+            )
+            .ok()
+        } else {
+            std::str::from_utf8(payload)
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+        };
+        let bits = 0x7ff8_0000_0000_0000 | number.unwrap_or(0) & 0x0007_ffff_ffff_ffff;
+        return word(
+            f64::from_bits(bits),
+            if named { close.saturating_add(4) } else { 3 },
+        );
     }
     if starts_with(body, b"0x")
         && let Some(found) = hexadecimal(body)
@@ -354,7 +370,7 @@ impl<'a> Scanner<'a> {
         self.skip_spaces();
         let length = self.double_length()?;
         let found = strtod(self.take(length));
-        (found.length > 0).then_some(found.value)
+        (found.length == length).then_some(found.value)
     }
 
     /// How far `%lf` reads. It can read more than `strtod` uses, as in "1e+".
@@ -362,6 +378,12 @@ impl<'a> Scanner<'a> {
         let (width, _) = sign(self.text);
         let body = rest(self.text, width);
         if starts_with(body, b"nan") {
+            let tail = rest(body, 3);
+            if tail.first() == Some(&b'(') {
+                let name = skip(rest(tail, 1), |b| b.is_ascii_alphanumeric() || b == b'_');
+                return (tail.get(name.saturating_add(1)) == Some(&b')'))
+                    .then(|| width.saturating_add(name).saturating_add(5));
+            }
             return Some(width.saturating_add(3));
         }
         if starts_with(body, b"inf") {
@@ -398,7 +420,38 @@ impl<'a> Scanner<'a> {
 
 #[cfg(test)]
 mod glibc_tests {
-    use super::strtod;
+    use super::{Scanner, strtod};
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "The test reads measured C numbers")]
+    #[expect(clippy::indexing_slicing, reason = "The test reads known JSON fields")]
+    fn fscanf_matches_the_measured_numbers() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/c_numbers.json"))
+                .expect("measured C numbers");
+        for row in fixture["cases"].as_array().expect("cases") {
+            let text = row["text"].as_str().expect("text");
+            let mut scanner = Scanner::new(text.as_bytes());
+            let value = scanner.double();
+            if let Some(length) = row["accepted_length"].as_u64() {
+                let bits = u64::from_str_radix(row["value_bits"].as_str().expect("bits"), 16)
+                    .expect("hex bits");
+                assert_eq!(value.expect(text).to_bits(), bits, "{text}");
+                assert_eq!(
+                    text.len() - scanner.text.len(),
+                    usize::try_from(length).expect("length"),
+                    "{text}"
+                );
+                assert_eq!(
+                    scanner.text,
+                    row["leftover"].as_str().expect("leftover").as_bytes(),
+                    "{text}"
+                );
+            } else {
+                assert!(value.is_none(), "{text}");
+            }
+        }
+    }
 
     #[test]
     fn strtod_reads_the_numbers_of_glibc() {

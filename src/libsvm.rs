@@ -204,9 +204,8 @@ impl<'a> Words<'a> {
 /// C takes the text up to the next colon as an index and the text after it, up
 /// to a space or a tab, as a value. So it ignores words after the last pair.
 fn read_line(text: &[u8], line: usize) -> Result<(f64, Vec<Feature>), Error> {
-    if text.contains(&0) {
-        return Err(Error::input(line, "Remove the zero byte from the line."));
-    }
+    // C reads a whole line, then its string functions stop at the first NUL.
+    let text = text.split(|&byte| byte == 0).next().unwrap_or_default();
     let mut words = Words { text };
     let Some(word) = words.next(b" \t\n") else {
         return Err(Error::input(line, "Remove the empty line."));
@@ -273,6 +272,7 @@ mod tests {
             assert_eq!(row(same), [(1, 0.5), (3, 2.0)], "{same:?}");
         }
         assert_eq!(row("1 words"), []);
+        assert_eq!(row("1 1:\0"), []);
         for wrong in [
             "",
             " \t\n",
@@ -288,7 +288,6 @@ mod tests {
             "1 1:1e999",
             "1 1:1e-310",
             "1 99999999999999999999:1",
-            "1 1:\0",
         ] {
             assert!(read_line(wrong.as_bytes(), 1).is_err(), "{wrong:?}");
         }
