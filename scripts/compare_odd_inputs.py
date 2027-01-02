@@ -14,7 +14,7 @@ A case that needs a higher limit is listed as NOT-RUN and never counts as equal.
 This needs Linux with glibc and a C compiler.
 """
 
-import argparse, hashlib, os, resource, subprocess, sys, tempfile
+import argparse, hashlib, os, random, resource, subprocess, sys, tempfile
 
 
 def outcome(c, rust, memory_hits):
@@ -38,141 +38,465 @@ def compared(c, rust, c_errors, rust_errors, memory_hits):
 # Only C undefined behavior or a crash may be accepted here. Each entry names
 # one case, so a changed result must be inspected instead of silently ignored.
 KNOWN = {
-    "cnt nolabel nr_class +2 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class +2 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class +2 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -1 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -1 L2R_L2LOSS_SVR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -1 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -1 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -1 ONECLASS_SVM": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2 L2R_L2LOSS_SVR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2 ONECLASS_SVM": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2147483648 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2147483648 L2R_L2LOSS_SVR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2147483648 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2147483648 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class -2147483648 ONECLASS_SVM": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 0 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 0 L2R_L2LOSS_SVR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 0 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 0 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 0 ONECLASS_SVM": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 02 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 02 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 02 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 1 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 1 L2R_L2LOSS_SVR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 1 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 1 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 1 ONECLASS_SVM": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 2 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 2 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 2 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 2147483648 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 2147483648 L2R_L2LOSS_SVR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 2147483648 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 2147483648 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 2147483648 ONECLASS_SVM": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 3 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 3 L2R_L2LOSS_SVR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 3 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 3 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 3 ONECLASS_SVM": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 4294967298 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 4294967298 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 4294967298 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 99999999999999999999 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 99999999999999999999 L2R_L2LOSS_SVR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 99999999999999999999 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 99999999999999999999 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_class 99999999999999999999 ONECLASS_SVM": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature +2 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature +2 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature +2 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature -1 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature -1 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature -1 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature -2 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature -2 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature -2 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature -2147483648 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature -2147483648 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature -2147483648 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 0 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 0 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 0 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 02 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 02 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 02 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 1 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 1 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 1 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 2 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 2 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 2 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 2147483648 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 2147483648 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 2147483648 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 3 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 3 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 3 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 4294967298 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 4294967298 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 4294967298 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 99999999999999999999 L1R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 99999999999999999999 L2R_LR": "C crashes while predicting with a missing label list or invalid model storage",
-    "cnt nolabel nr_feature 99999999999999999999 MCSVM_CS": "C crashes while predicting with a missing label list or invalid model storage",
-    "empty file": "C writes start[0] in a zero-length class array",
-    "model b nolabel": "C crashes while predicting with a missing label list or invalid model storage",
-    "model nofeature ['-b', '1']": "C uses a model header field it never set",
-    "model nofeature []": "C uses a model header field it never set",
-    "model nolabel": "C crashes while predicting with a missing label list or invalid model storage",
-    "model norho ['-b', '1']": "C uses a model header field it never set",
-    "model norho []": "C uses a model header field it never set",
-    "model nosolver ['-b', '1']": "C uses a model header field it never set",
-    "model nosolver []": "C uses a model header field it never set",
-    "num label +inf": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label +nan": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label -1e400": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label -inf": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label -nan": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label -nan(1)": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label 0x1.fffffffffffff8p1023": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label 0x1p1024": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label 0x1p99999999999999999999": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label 100000000000000000000000000000": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label 1e400": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label 1e99999999999999999999": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label 9007199254740993": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label infinity": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label nan(0x8)": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num label nan(1)": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
-    "num n +inf": "C crashes with an invalid nu value",
-    "num n +nan": "C crashes with an invalid nu value",
-    "num n -1e-": "C crashes with an invalid nu value",
-    "num n -1e400": "C crashes with an invalid nu value",
-    "num n -inf": "C crashes with an invalid nu value",
-    "num n -infinityx": "C crashes with an invalid nu value",
-    "num n -nan": "C crashes with an invalid nu value",
-    "num n -nan(1)": "C crashes with an invalid nu value",
-    "num n 0x1.fffffffffffff8p1023": "C crashes with an invalid nu value",
-    "num n 0x1p1024": "C crashes with an invalid nu value",
-    "num n 0x1p99999999999999999999": "C crashes with an invalid nu value",
-    "num n 100000000000000000000000000000": "C crashes with an invalid nu value",
-    "num n 1e400": "C crashes with an invalid nu value",
-    "num n 1e99999999999999999999": "C crashes with an invalid nu value",
-    "num n 9007199254740993": "C crashes with an invalid nu value",
-    "num n infinit": "C crashes with an invalid nu value",
-    "num n infinity": "C crashes with an invalid nu value",
-    "num n nan(": "C crashes with an invalid nu value",
-    "num n nan(0x8)": "C crashes with an invalid nu value",
-    "num n nan(1)": "C crashes with an invalid nu value",
-    "opt -n 2 -s 21": "C crashes with an invalid nu value",
-    "train data nanlabel": "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    "cnt nolabel nr_class +2 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class +2 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class +2 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -1 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -1 L2R_L2LOSS_SVR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -1 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -1 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -1 ONECLASS_SVM": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2 L2R_L2LOSS_SVR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2 ONECLASS_SVM": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2147483648 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2147483648 L2R_L2LOSS_SVR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2147483648 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2147483648 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class -2147483648 ONECLASS_SVM": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 0 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 0 L2R_L2LOSS_SVR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 0 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 0 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 0 ONECLASS_SVM": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 02 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 02 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 02 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 1 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 1 L2R_L2LOSS_SVR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 1 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 1 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 1 ONECLASS_SVM": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 2 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 2 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 2 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 2147483648 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 2147483648 L2R_L2LOSS_SVR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 2147483648 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 2147483648 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 2147483648 ONECLASS_SVM": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 3 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 3 L2R_L2LOSS_SVR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 3 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 3 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 3 ONECLASS_SVM": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 4294967298 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 4294967298 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 4294967298 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 99999999999999999999 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 99999999999999999999 L2R_L2LOSS_SVR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 99999999999999999999 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 99999999999999999999 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_class 99999999999999999999 ONECLASS_SVM": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature +2 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature +2 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature +2 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature -1 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature -1 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature -1 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature -2 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature -2 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature -2 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature -2147483648 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature -2147483648 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature -2147483648 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 0 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 0 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 0 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 02 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 02 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 02 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 1 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 1 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 1 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 2 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 2 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 2 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 2147483648 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 2147483648 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 2147483648 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 3 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 3 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 3 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 4294967298 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 4294967298 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 4294967298 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 99999999999999999999 L1R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 99999999999999999999 L2R_LR": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "cnt nolabel nr_feature 99999999999999999999 MCSVM_CS": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "empty file": ("DIFF", "C writes start[0] in a zero-length class array"),
+    "model b nolabel": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "model nofeature ['-b', '1']": ("DIFF", "C uses a model header field it never set"),
+    "model nofeature []": ("DIFF", "C uses a model header field it never set"),
+    "model nolabel": (
+        "C-CRASH",
+        "C crashes while predicting with a missing label list or invalid model storage",
+    ),
+    "model norho ['-b', '1']": ("DIFF", "C uses a model header field it never set"),
+    "model norho []": ("DIFF", "C uses a model header field it never set"),
+    "model nosolver ['-b', '1']": ("DIFF", "C uses a model header field it never set"),
+    "model nosolver []": ("DIFF", "C uses a model header field it never set"),
+    "num label +inf": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label +nan": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label -1e400": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label -inf": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label -nan": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label -nan(1)": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label 0x1.fffffffffffff8p1023": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label 0x1p1024": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label 0x1p99999999999999999999": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label 100000000000000000000000000000": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label 1e400": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label 1e99999999999999999999": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label 9007199254740993": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label infinity": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label nan(0x8)": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num label nan(1)": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
+    "num n +inf": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n +nan": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n -1e-": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n -1e400": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n -inf": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n -infinityx": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n -nan": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n -nan(1)": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n 0x1.fffffffffffff8p1023": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n 0x1p1024": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n 0x1p99999999999999999999": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n 100000000000000000000000000000": (
+        "C-CRASH",
+        "C crashes with an invalid nu value",
+    ),
+    "num n 1e400": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n 1e99999999999999999999": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n 9007199254740993": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n infinit": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n infinity": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n nan(": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n nan(0x8)": ("C-CRASH", "C crashes with an invalid nu value"),
+    "num n nan(1)": ("C-CRASH", "C crashes with an invalid nu value"),
+    "opt -n 2 -s 21": ("C-CRASH", "C crashes with an invalid nu value"),
+    "train data nanlabel": (
+        "DIFF",
+        "C casts a NaN, infinite or out-of-range class label to int (undefined)",
+    ),
 }
 
 
@@ -183,7 +507,7 @@ def verdict(name, result, known=KNOWN):
         return "FAIL"
     if result == "EQUAL":
         return "STALE" if name in known else "EQUAL"
-    return "KNOWN" if name in known else "FAIL"
+    return "KNOWN" if name in known and result == known[name][0] else "FAIL"
 
 
 if "--test-counting" in sys.argv:
@@ -204,7 +528,10 @@ if "--test-new-difference" in sys.argv:
     sys.exit(1 if verdict("new", "DIFF") == "FAIL" else 0)
 
 if "--test-rules" in sys.argv:
-    known = {"c crash": "C crashes", "undefined": "C reads an unset value"}
+    known = {
+        "c crash": ("C-CRASH", "C crashes"),
+        "undefined": ("DIFF", "C reads an unset value"),
+    }
     for name, result, expected in [
         ("new", "DIFF", "FAIL"),
         ("c crash", "C-CRASH", "KNOWN"),
@@ -214,7 +541,9 @@ if "--test-rules" in sys.argv:
         ("c crash", "RUST-CRASH", "FAIL"),
         ("c crash", "TIMEOUT", "FAIL"),
         ("new", "MEMORY-LIMIT", "FAIL"),
-        ("c crash", "MEMORY-LIMIT", "KNOWN"),
+        ("c crash", "MEMORY-LIMIT", "FAIL"),
+        ("c crash", "DIFF", "FAIL"),
+        ("undefined", "C-CRASH", "FAIL"),
         ("new", "NOT-RUN", "NOT-RUN"),
         ("c crash", "NOT-RUN", "NOT-RUN"),
     ]:
@@ -231,7 +560,7 @@ if "--test-rules" in sys.argv:
         [sys.executable, __file__, "--test-new-difference"], check=False
     )
     assert new_difference.returncode == 1
-    print("comparison rules: 14 pass; new difference exits 1")
+    print("comparison rules: 16 pass; new difference exits 1")
     sys.exit(0)
 
 cli = argparse.ArgumentParser()
@@ -580,6 +909,79 @@ for length in (1500, 2500, 3000, 5000):
             + "1 3:4\n2 2:7\n1 1:2"
             + ("\n" if last_newline else ""),
         )
+for n in range(600):
+    rng = random.Random(695000 + n)
+    length = rng.randint(100, 4100)
+    prefix = "1 1:1 " + " " * rng.randint(0, 30)
+    prefix += "\x00" + " " * (length - len(prefix) - len(" 2:5\n") - 1)
+    data = "2 2:1\n" + prefix + " 2:5\n1 3:4\n2 2:7\n1 1:2"
+    t("random nul train %03d" % n, text=data + ("\n" if n % 2 else ""), o=["-s", "2"])
+replay = random.Random(1)
+for n in range(600):
+    lines = []
+    for _ in range(replay.randint(2, 6)):
+        label = replay.choice((b"1", b"2", b"-1"))
+        features = b" ".join(
+            b"%d:%d" % (j + 1, replay.randint(1, 9))
+            for j in range(replay.randint(0, 3))
+        )
+        line = label + b" " + features
+        if replay.random() < 0.5:
+            target = replay.choice(
+                (100, 1000, 1022, 1023, 1024, 1025, 2046, 2047, 2048, 2049, 2500, 4100)
+            )
+            line += b" " * max(0, target - len(line) - 8)
+            line += b" %d:5" % replay.randint(1, 3)
+        if replay.random() < 0.6:
+            position = replay.randint(0, len(line))
+            line = line[:position] + b"\0" + line[position:]
+        lines.append(line + (b"\r\n" if replay.random() < 0.1 else b"\n"))
+    data = b"".join(lines)
+    if replay.random() < 0.4:
+        data = data.rstrip(b"\r\n")
+    if n == 153:
+        replay_153 = data
+    t("review random train %03d" % n, text=data.decode("latin1"), o=["-s", "2", "-q"])
+for name, suffix in (
+    ("empty last row", b"\n\n"),
+    ("wrong last label", b"\noops\n"),
+    ("more missing rows", replay_153 + b"\n"),
+):
+    t(
+        "review train " + name,
+        text=(replay_153 + suffix).decode("latin1"),
+        o=["-s", "2", "-q"],
+    )
+for n in range(1500):
+    rng = random.Random(695000 + n)
+    before = [
+        "solver_type " + rng.choice(("L2R_LR", "MCSVM_CS", "L1R_LR")),
+        "nr_feature " + str(rng.choice((1, 2, 3))),
+        "bias " + str(rng.choice((-1, 0, 1))),
+        "nr_class 2",
+    ]
+    rng.shuffle(before)
+    lines = before + ["label 1 -1"]
+    if n % 3 == 0:
+        lines.append("nr_class " + str(rng.choice((-1, 2))))
+    if n % 4 == 0 and n % 3 != 0:
+        lines.append("label 3 4")
+    if n % 5 == 0:
+        lines.append("solver_type L2R_LR")
+    lines.extend(["nr_feature 2", "bias -1", "w", "0.5", "0.25"])
+    t("random model header %04d" % n, m="\n".join(lines) + "\n")
+t("model second negative class", m=M.replace("w\n", "nr_class -1\nw\n"))
+t(
+    "model second negative class regression",
+    m=M.replace("L2R_LR", "L2R_L2LOSS_SVR").replace("w\n", "nr_class -1\nw\n"),
+)
+t(
+    "model second negative class repeated label",
+    m=M.replace("nr_feature", "label 3 4\nnr_feature").replace(
+        "w\n", "nr_class -1\nw\n"
+    ),
+)
+t("num mbias nan(010)", m=M.replace("bias -1", "bias nan(010)"))
 # The exit code can't tell a failed request for memory from a crash. So a small library in front of
 # malloc writes to the file MEMORY_LOG when a request fails. It changes no result. A request above
 # 2^46 bytes is left out: it is an error of the program and fails with any limit.
@@ -740,7 +1142,7 @@ for c in T:
     if check in ("FAIL", "STALE"):
         failures += 1
     if check == "KNOWN":
-        reason = KNOWN[c[0]]
+        reason = KNOWN[c[0]][1]
         known_seen[reason] = known_seen.get(reason, 0) + 1
     if result == "MEMORY-LIMIT":
         over.append(c[0] + " (" + " and ".join(sorted(hits)) + ")")

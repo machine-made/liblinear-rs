@@ -3,6 +3,13 @@
   "conversion": "fscanf %lf%n",
   "cases": [
     {
+      "text": "nan(010)",
+      "accepted_length": 8,
+      "consumed_length": 8,
+      "value_bits": "7ff8000000000008",
+      "leftover": ""
+    },
+    {
       "text": "nan(a b)",
       "accepted_length": null,
       "consumed_length": 5,

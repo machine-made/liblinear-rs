@@ -317,13 +317,16 @@ fn read_train(mut input: impl BufRead + Seek, bias: f64) -> Read {
         stop: None,
     };
     let mut used = 0_usize;
+    let mut last_label = None;
     for _ in 0..rows {
         let parsed = (|| -> Result<(f64, Vec<Feature>), Error> {
-            let text = second
-                .next()
-                .map_err(unreadable)?
-                .ok_or_else(Error::overflow)?;
-            let (label, row) = read_line(&text, next_line(read.labels.len())?)?;
+            let (label, row) = match second.next().map_err(unreadable)? {
+                Some(text) => read_line(&text, next_line(read.labels.len())?)?,
+                // C ignores readline's NULL result. strtok has already cut the
+                // previous buffer at its label, so the repeated row has no features.
+                None => (last_label.ok_or_else(Error::overflow)?, Vec::new()),
+            };
+            last_label = Some(label);
             used = used
                 .saturating_add(row.len())
                 .saturating_add(1_usize.saturating_add(usize::from(bias >= 0.0)));

@@ -363,6 +363,10 @@ impl Model {
         reason = "The C branch also selects class 1 for NaN"
     )]
     fn prediction(&self, values: &[f64]) -> Result<f64, Error> {
+        if self.nr_class == 0 {
+            let labels = self.labels.as_ref().ok_or(Error::MissingLabels)?;
+            return at(labels, 0).map(|&label| f64::from(label));
+        }
         let mut best_score = first_score(values)?;
         if self.nr_class == 2 {
             if self.parameter.solver_type.is_regression() {

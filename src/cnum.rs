@@ -145,6 +145,8 @@ fn unsigned(body: &[u8]) -> Found<f64> {
                 16,
             )
             .ok()
+        } else if payload.first() == Some(&b'0') && payload.len() > 1 {
+            u64::from_str_radix(std::str::from_utf8(payload).unwrap_or_default(), 8).ok()
         } else {
             std::str::from_utf8(payload)
                 .ok()

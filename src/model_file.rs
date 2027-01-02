@@ -174,7 +174,9 @@ impl Model {
         let nr_class = usize::try_from(nr_class).unwrap_or(0);
         if let Some(labels) = &mut labels {
             // A later nr_class can be smaller. C then uses the first labels.
-            labels.truncate(nr_class);
+            if nr_class > 0 {
+                labels.truncate(nr_class);
+            }
         }
         let mut model = Self {
             parameter: Parameter::new(solver),
@@ -244,8 +246,22 @@ impl Model {
     // Check the fields that the solver needs, so that a scorer finds them.
     fn check_shape(&self) -> Result<(), Error> {
         let solver = self.parameter.solver_type;
-        if self.nr_class == 0 || self.weights.len() != self.width()? {
+        if self.weights.len() != self.width()? {
             return Err(size_error());
+        }
+        if self.nr_class == 0 {
+            // C retains labels read before a later negative nr_class and uses
+            // label[0], while its negative weight-loop bound reads no weights.
+            return if solver != SolverType::OneclassSvm
+                && self
+                    .labels
+                    .as_ref()
+                    .is_some_and(|labels| !labels.is_empty())
+            {
+                Ok(())
+            } else {
+                Err(size_error())
+            };
         }
         if solver == SolverType::OneclassSvm && self.rho.is_none() {
             return Err(Error::MissingRho);
