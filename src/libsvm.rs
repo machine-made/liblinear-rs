@@ -230,9 +230,12 @@ impl<R: BufRead> CLineReader<R> {
         if self.offset == 0 && !self.pending_has_nul {
             let text = std::mem::take(&mut self.pending);
             let no_newline = text.last() != Some(&b'\n');
-            while text.len() >= self.max_len
-                || no_newline && text.len() == self.max_len.saturating_sub(1)
-            {
+            while text.len() >= self.max_len {
+                self.max_len = self.max_len.saturating_mul(2);
+            }
+            // C makes one more `fgets` attempt after an unterminated line.
+            // Even at EOF, it doubles the buffer before that attempt.
+            if no_newline {
                 self.max_len = self.max_len.saturating_mul(2);
             }
             return Ok(Some(text));

@@ -565,6 +565,21 @@ for position in (1022, 1024, 2046, 2048):
 for name, data in NUL_LINES.items():
     t("nul train " + name, text=data)
     t("nul predict " + name, pt=data)
+for length in (1500, 2500, 3000, 5000):
+    prefix = "1 1:1" + " " * (100 - len("1 1:1")) + "\x00"
+    long_line = prefix + " " * (length - len(prefix) - len(" 2:5\n")) + " 2:5\n"
+    for last_newline in (False, True):
+        name = "nul train eof buffer %d %s" % (
+            length,
+            "newline" if last_newline else "no newline",
+        )
+        t(
+            name,
+            text="2 2:1\n"
+            + long_line
+            + "1 3:4\n2 2:7\n1 1:2"
+            + ("\n" if last_newline else ""),
+        )
 # The exit code can't tell a failed request for memory from a crash. So a small library in front of
 # malloc writes to the file MEMORY_LOG when a request fails. It changes no result. A request above
 # 2^46 bytes is left out: it is an error of the program and fails with any limit.
