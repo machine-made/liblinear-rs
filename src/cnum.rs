@@ -71,13 +71,12 @@ pub(crate) fn strtol(text: &[u8]) -> Found<i64> {
         } else {
             digit
         };
-        match value.checked_mul(10).and_then(|v| v.checked_add(digit)) {
-            Some(next) => value = next,
-            None => {
-                out_of_range = true;
-                value = if negative { i64::MIN } else { i64::MAX };
-                break;
-            }
+        if let Some(next) = value.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+            value = next;
+        } else {
+            out_of_range = true;
+            value = if negative { i64::MIN } else { i64::MAX };
+            break;
         }
     }
     Found {

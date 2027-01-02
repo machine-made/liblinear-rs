@@ -57,7 +57,7 @@ pub(crate) fn solve(
         Some(costs) => at(costs, i).map(|&cost| limits(cost)),
         None => Ok(if yi > 0.0 { positive } else { negative }),
     };
-    // Each alpha starts at 0, so w does too.
+    // Each alpha starts at 0. C still adds 0 * feature to w, which turns NaN or inf into NaN.
     w.fill(0.0);
     let mut states = Vec::with_capacity(l);
     for (number, (row, &y)) in rows.iter().zip(y).enumerate() {
@@ -65,6 +65,7 @@ pub(crate) fn solve(
         for feature in *row {
             norm += feature.value * feature.value;
         }
+        sparse_axpy(y * 0.0, row, w);
         let (diag, _) = row_limits(number, y)?;
         states.push(State {
             row,

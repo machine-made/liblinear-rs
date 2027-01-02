@@ -27,6 +27,7 @@ struct State<'a> {
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "Keep the source loop in one place"
 )]
 #[expect(clippy::assign_op_pattern, reason = "Keep the C operand order")]

@@ -51,26 +51,23 @@ pub(crate) fn solve(
         }
     };
     let shared = limits(parameter.c);
-    // Each beta starts at 0, so w does too.
+    // Each beta starts at 0. C still adds 0 * feature to w, which turns NaN or inf into NaN.
     w.fill(0.0);
-    let mut states: Vec<_> = rows
-        .iter()
-        .zip(y)
-        .enumerate()
-        .map(|(number, (row, &y))| {
-            let mut qd = 0.0;
-            for feature in *row {
-                qd += feature.value * feature.value;
-            }
-            State {
-                row,
-                y,
-                qd,
-                beta: 0.0,
-                number,
-            }
-        })
-        .collect();
+    let mut states = Vec::with_capacity(l);
+    for (number, (row, &y)) in rows.iter().zip(y).enumerate() {
+        let mut qd = 0.0;
+        for feature in *row {
+            qd += feature.value * feature.value;
+        }
+        sparse_axpy(0.0, row, w);
+        states.push(State {
+            row,
+            y,
+            qd,
+            beta: 0.0,
+            number,
+        });
+    }
     let mut active_size = l;
     let mut gmax_old = f64::INFINITY;
     let mut gnorm1_init = -1.0;

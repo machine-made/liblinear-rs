@@ -24,7 +24,7 @@ use crate::{
     read_libsvm,
     select::matches,
     set_message_handler,
-    train::{train_rows, train_without_scores},
+    train::{train_rows, train_without_scores, validate},
 };
 
 const TRAIN_HELP: &str = "\
@@ -92,11 +92,66 @@ Example:
   liblinear-predict -b 1 heart_scale heart.model heart.out
 ";
 
+const C_TRAIN_HELP: &str = "\
+Usage: train [options] training_set_file [model_file]
+options:
+-s type : set type of solver (default 1)
+  for multi-class classification
+        0 -- L2-regularized logistic regression (primal)
+        1 -- L2-regularized L2-loss support vector classification (dual)
+        2 -- L2-regularized L2-loss support vector classification (primal)
+        3 -- L2-regularized L1-loss support vector classification (dual)
+        4 -- support vector classification by Crammer and Singer
+        5 -- L1-regularized L2-loss support vector classification
+        6 -- L1-regularized logistic regression
+        7 -- L2-regularized logistic regression (dual)
+  for regression
+       11 -- L2-regularized L2-loss support vector regression (primal)
+       12 -- L2-regularized L2-loss support vector regression (dual)
+       13 -- L2-regularized L1-loss support vector regression (dual)
+  for outlier detection
+       21 -- one-class support vector machine (dual)
+-c cost : set the parameter C (default 1)
+-p epsilon : set the epsilon in loss function of SVR (default 0.1)
+-n nu : set the parameter nu of one-class SVM (default 0.5)
+-e epsilon : set tolerance of termination criterion
+       -s 0 and 2
+               |f'(w)|_2 <= eps*min(pos,neg)/l*|f'(w0)|_2,
+               where f is the primal function and pos/neg are # of
+               positive/negative data (default 0.01)
+       -s 11
+               |f'(w)|_2 <= eps*|f'(w0)|_2 (default 0.0001)
+       -s 1, 3, 4, 7, and 21
+               Dual maximal violation <= eps; similar to libsvm (default 0.1 except 0.01 for -s 21)
+      -s 5 and 6
+               |f'(w)|_1 <= eps*min(pos,neg)/l*|f'(w0)|_1,
+               where f is the primal function (default 0.01)
+       -s 12 and 13
+               |f'(alpha)|_1 <= eps |f'(alpha0)|,
+               where f is the dual function (default 0.1)
+-B bias : if bias >= 0, instance x becomes [x; bias]; if < 0, no bias term added (default -1)
+-R : not regularize the bias; must with -B 1 to have the bias; DON'T use this unless you know what it is
+       (for -s 0, 2, 5, 6, 11)
+-wi weight: weights adjust the parameter C of different classes (see README for details)
+-v n: n-fold cross validation mode
+-C : find parameters (C for -s 0, 2 and C, p for -s 11)
+-q : quiet mode (no outputs)
+";
+
+const C_PREDICT_HELP: &str = "\
+Usage: predict [options] test_file model_file output_file
+options:
+-b probability_estimates: whether to output probability estimates, 0 or 1 (default 0); currently for logistic regression only
+-q : quiet mode (no outputs)
+";
+
 /// Why a command stopped.
 enum Stop {
     Help,
     Version,
     Usage(String),
+    /// An option error where C prints its usage text to standard output.
+    CUsage(Option<Vec<u8>>),
     /// The text that C prints, and what it means.
     AsC(String, Option<Error>),
     Failed(Error),
@@ -124,6 +179,7 @@ pub fn run_train(arguments: &[OsString], out: &mut dyn Write, err: &mut dyn Writ
     run(
         "liblinear-train",
         TRAIN_HELP,
+        C_TRAIN_HELP,
         train_command,
         arguments,
         out,
@@ -138,6 +194,7 @@ pub fn run_predict(arguments: &[OsString], out: &mut dyn Write, err: &mut dyn Wr
     run(
         "liblinear-predict",
         PREDICT_HELP,
+        C_PREDICT_HELP,
         predict_command,
         arguments,
         out,
@@ -148,6 +205,7 @@ pub fn run_predict(arguments: &[OsString], out: &mut dyn Write, err: &mut dyn Wr
 fn run(
     name: &str,
     help: &str,
+    c_help: &str,
     command: Command,
     arguments: &[OsString],
     out: &mut dyn Write,
@@ -167,6 +225,15 @@ fn run(
         Err(Stop::Output(error)) => Err(error),
         Err(Stop::Usage(message)) => {
             return fail(&format!("{message}\nRun {name} --help for the options."));
+        }
+        Err(Stop::CUsage(line)) => {
+            if let Some(line) = line {
+                let _ = err.write_all(&line);
+                let _ = writeln!(err);
+            }
+            let _ = out.write_all(c_help.as_bytes());
+            let _ = out.flush();
+            return ExitCode::FAILURE;
         }
         Err(Stop::Failed(error)) => return fail(&error.to_string()),
         Err(Stop::AsC(text, error)) => {
@@ -269,8 +336,9 @@ fn letter(option: &OsStr) -> u8 {
 }
 
 fn unknown(option: &OsStr) -> Stop {
-    let first: String = option.to_string_lossy().chars().take(2).collect();
-    Stop::Usage(format!("unknown option: {first}"))
+    let mut line = b"unknown option: -".to_vec();
+    line.push(letter(option));
+    Stop::CUsage(Some(line))
 }
 
 struct TrainOptions {
@@ -321,6 +389,7 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
             Some("-h" | "--help") => return Err(Stop::Help),
             Some("--version") => return Err(Stop::Version),
             Some("--json") => result.json = true,
+            _ if options.rest.is_empty() => return Err(Stop::CUsage(None)),
             _ => match letter(option) {
                 b's' => result.solver = Some(options.whole(option)?),
                 b'c' => result.c = Some(options.real(option)?),
@@ -337,7 +406,7 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
                     let folds = options.whole(option)?;
                     let folds = usize::try_from(folds).ok().filter(|folds| *folds >= 2);
                     result.folds = Some(folds.ok_or_else(|| {
-                        Stop::AsC("n-fold cross validation: n must >= 2".to_owned(), None)
+                        Stop::CUsage(Some(b"n-fold cross validation: n must >= 2".to_vec()))
                     })?);
                 }
                 b'C' => result.search = true,
@@ -355,11 +424,7 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
         }
         // C ignores words after the model file.
         [data, model, ..] => (data, model.clone()),
-        [] => {
-            return Err(Stop::Usage(
-                "Name one training file and at most one model file after the options.".to_owned(),
-            ));
-        }
+        [] => return Err(Stop::CUsage(None)),
     };
     result.data = data.into();
     result.model = model.into();
@@ -386,11 +451,9 @@ fn train_command(
                     Some(SolverType::L2rLr | SolverType::L2rL2lossSvc | SolverType::L2rL2lossSvr)
                 )
             {
-                return Err(Stop::AsC(
-                    "Warm-start parameter search only available for -s 0, -s 2 and -s 11"
-                        .to_owned(),
-                    None,
-                ));
+                return Err(Stop::CUsage(Some(
+                    b"Warm-start parameter search only available for -s 0, -s 2 and -s 11".to_vec(),
+                )));
             }
             solver.ok_or_else(|| Stop::AsC("ERROR: unknown solver type".to_owned(), None))?
         }
@@ -420,6 +483,7 @@ fn train_command(
     };
     let problem = read_libsvm(&options.data, options.bias)
         .map_err(|error| data_error(options.data.as_os_str(), error))?;
+    validate(&problem, &options.parameter)?;
     let row_weights = options
         .row_weights
         .as_deref()
@@ -568,6 +632,9 @@ fn predict_command(
                 _ => return Err(unknown(option)),
             },
         }
+    }
+    if options.rest.is_empty() {
+        return Err(Stop::CUsage(None));
     }
     // C ignores words after the output file.
     let [data, model_path, output, ..] = options.rest else {
