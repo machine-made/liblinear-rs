@@ -1,17 +1,35 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Compare the commands with C on odd files and options.
 
-Usage: python3 scripts/compare_odd_inputs.py C_FOLDER RUST_FOLDER
+Usage: python3 scripts/compare_odd_inputs.py [--large GB] C_FOLDER RUST_FOLDER
 C folder: train and predict, built with `make` from LIBLINEAR 2.50.
 Rust folder: target/debug or target/release, built with `cargo build --bins`.
 It prints each difference and, at the end, the number of equal cases.
+Every program call gets a hard memory limit of 2 GB. A call in which C or Rust asks for more is
+printed as MEMORY-LIMIT. It is never equal, and it is not counted as a difference or a crash.
+The cases in LARGE need more than 2 GB. They are listed as NOT-RUN, and run alone with
+`--large GB`, which sets the limit in GB. Use that only in a Slurm job with enough memory.
+This needs Linux with glibc and a C compiler.
 """
 
-import subprocess, os, tempfile, sys
+import argparse, hashlib, os, resource, subprocess, sys, tempfile
 
-if len(sys.argv) != 3:
-    sys.exit("usage: python3 scripts/compare_odd_inputs.py C_FOLDER RUST_FOLDER")
-C, R = (os.path.abspath(x) + "/" for x in sys.argv[1:3])
+cli = argparse.ArgumentParser()
+cli.add_argument("c_folder")
+cli.add_argument("rust_folder")
+cli.add_argument(
+    "--large",
+    type=float,
+    metavar="GB",
+    help="run only the large cases, with this memory limit per call",
+)
+args = cli.parse_args()
+if args.large is not None and not 2 < args.large < 4096:
+    cli.error("--large takes a limit in GB above 2")
+LIMIT = int((args.large or 2) * 2**30)
+SECONDS = 20 if args.large is None else 1800
+LARGE = {"train data far"}
+C, R = (os.path.abspath(x) + "/" for x in (args.c_folder, args.rust_folder))
 good = "1 1:0.5 2:1\n-1 1:-1 2:0.3\n1 1:0.9 2:2\n-1 1:-0.4 2:-1\n1 1:0.2\n-1 2:-2\n"
 M = "solver_type L2R_LR\nnr_class 2\nlabel 1 -1\nnr_feature 2\nbias -1\nw\n0.5 \n0.25 \n"
 T = []
@@ -47,6 +65,7 @@ for n, l in dict(
     nanlabel="nan 1:1",
     nonutf="1 1:1 \xff",
     far="1 2000000000:1",
+    far20m="1 20000000:1",
 ).items():
     t("train data " + n, good + l + "\n")
     t("predict data " + n, pt=good + l + "\n")
@@ -121,19 +140,102 @@ for n, a, b in [
 ]:
     t("model " + n, m=M.replace(a, b, 1 if n != "cr" else -1))
     t("model b " + n, m=M.replace(a, b, 1 if n != "cr" else -1), p=["-b", "1"])
+# The exit code can't tell a failed request for memory from a crash. So a small library in front of
+# malloc writes to the file MEMORY_LOG when a request fails. It changes no result. A request above
+# 2^46 bytes is left out: it is an error of the program and fails with any limit.
+WATCH = r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <unistd.h>
+void *__libc_malloc(size_t); void *__libc_calloc(size_t,size_t);
+void *__libc_realloc(void*,size_t); void *__libc_memalign(size_t,size_t);
+static int log_file=-1;
+__attribute__((constructor)) static void start(void){
+  const char *name=getenv("MEMORY_LOG");
+  if(name) log_file=open(name,O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0600);
+  if(log_file>=0&&write(log_file,"S",1)!=1) _exit(99);
+}
+static void *check(void *p,size_t n,size_t m){
+  size_t all;
+  if(!p&&n&&m&&!__builtin_mul_overflow(n,m,&all)&&all<=((size_t)1<<46)){ int e=errno; if(log_file>=0&&write(log_file,"F",1)!=1) _exit(99); errno=e; }
+  return p;
+}
+void *malloc(size_t n){ return check(__libc_malloc(n),n,1); }
+void *calloc(size_t n,size_t m){ return check(__libc_calloc(n,m),n,m); }
+void *realloc(void *p,size_t n){ return check(__libc_realloc(p,n),n,1); }
+void *memalign(size_t a,size_t n){ return check(__libc_memalign(a,n),n,1); }
+void *aligned_alloc(size_t a,size_t n){ return check(__libc_memalign(a,n),n,1); }
+int posix_memalign(void **out,size_t a,size_t n){
+  if(a%sizeof(void*)||!a||(a&(a-1))) return EINVAL;
+  void *p=check(__libc_memalign(a,n),n,1); if(!p) return ENOMEM; *out=p; return 0;
+}
+"""
+tools = tempfile.TemporaryDirectory()
+watch = tools.name + "/watch.so"
+log = tools.name + "/log"
+subprocess.run(
+    ["cc", "-shared", "-fPIC", "-O1", "-fno-builtin", "-x", "c", "-", "-o", watch],
+    input=WATCH.encode(),
+    check=True,
+)
+# One arena: otherwise each thread of a program reserves 64 MB that it does not use.
+ENV = {**os.environ, "LD_PRELOAD": watch, "MEMORY_LOG": log, "MALLOC_ARENA_MAX": "1"}
+
+
+# Child processes inherit the limit. No core files: they could fill the disk.
+def limit():
+    resource.setrlimit(resource.RLIMIT_AS, (LIMIT, LIMIT))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+hits = set()
 
 
 def run(d, cmd):
+    if os.path.exists(log):
+        os.remove(log)
     try:
-        r = subprocess.run(cmd, cwd=d, capture_output=True, timeout=20)
-        return r.returncode, r.stdout, r.stderr
+        r = subprocess.run(
+            cmd, cwd=d, capture_output=True, timeout=SECONDS, env=ENV, preexec_fn=limit
+        )
+        r = r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
-        return "timeout", b"", b""
+        r = "timeout", b"", b""
+    seen = open(log, "rb").read() if os.path.exists(log) else b""
+    if not seen.startswith(b"S"):
+        sys.exit("the memory check did not start in " + cmd[0])
+    if b"F" in seen:
+        hits.add("C" if cmd[0].startswith(C) else "Rust")
+    return r
 
 
-def one(kind, c):
+class Big:
+    """A file above 16 MB, kept as its size, its SHA-256 and its first bytes."""
+
+    def __init__(self, name):
+        with open(name, "rb") as f:
+            self.head = f.read(200)
+            f.seek(0)
+            self.key = (
+                os.path.getsize(name),
+                hashlib.file_digest(f, "sha256").hexdigest(),
+            )
+
+    def __eq__(self, other):
+        return isinstance(other, Big) and self.key == other.key
+
+    def __repr__(self):
+        return "%d bytes, sha256 %s, %r" % (*self.key, self.head)
+
+
+def read(name):
+    return Big(name) if os.path.getsize(name) > 2**24 else open(name, "rb").read()
+
+
+def one(kind, c, d):
     n, text, o, m, p, scale, pt = c
-    d = tempfile.mkdtemp()
     ex = (lambda x: C + x) if kind == "c" else (lambda x: R + "liblinear-" + x)
     W = lambda f, s: open(d + "/" + f, "wb").write(s.encode("latin1"))
     out = []
@@ -151,9 +253,7 @@ def one(kind, c):
         err.append(r[2])
     else:
         W("m", m)
-    rd = lambda f: (
-        open(d + "/" + f, "rb").read() if os.path.exists(d + "/" + f) else None
-    )
+    rd = lambda f: read(d + "/" + f) if os.path.exists(d + "/" + f) else None
     out.append(rd("m"))
     if out[-1] is not None and "-v" not in o:
         r = run(d, [ex("predict"), *p, "p", "m", "o"])
@@ -162,21 +262,45 @@ def one(kind, c):
     return out, err
 
 
-same = 0
+# Each case leaves its files only until it is compared: the far ones are large.
+def both(c):
+    with tempfile.TemporaryDirectory() as x, tempfile.TemporaryDirectory() as y:
+        return *one("c", c, x), *one("r", c, y)
+
+
+same = diff = crashes = 0
+over = []
+left = []
+assert LARGE <= {c[0] for c in T}
 for c in T:
-    a, ea = one("c", c)
-    b, eb = one("r", c)
+    if (c[0] in LARGE) != (args.large is not None):
+        if c[0] in LARGE:
+            left.append(c[0])
+            print("NOT-RUN", c[0], "| needs more than 2 GB, use --large")
+        continue
+    hits.clear()
+    a, ea, b, eb = both(c)
     crash = any(isinstance(x, int) and x < 0 for x in a)
-    if a == b and ea == eb:
+    if hits:
+        over.append(c[0] + " (" + " and ".join(sorted(hits)) + ")")
+    elif a == b and ea == eb:
         same += 1
         continue
+    elif crash:
+        crashes += 1
+    else:
+        diff += 1
     i = [
         k
         for k in range(max(len(a), len(b)))
         if k >= len(a) or k >= len(b) or a[k] != b[k]
     ] or [0]
     print(
-        "C-CRASH" if crash else "DIFF",
+        "MEMORY-LIMIT " + " and ".join(sorted(hits))
+        if hits
+        else "C-CRASH"
+        if crash
+        else "DIFF",
         c[0],
         "| C",
         [x for x in a if isinstance(x, (int, str))],
@@ -189,4 +313,21 @@ for c in T:
         ea[-1][:90],
         "same out" if a == b else "",
     )
-print(same, "of", len(T), "equal")
+print(
+    same,
+    "of",
+    len(T) if args.large is None else len(LARGE),
+    "equal,",
+    diff,
+    "different,",
+    crashes,
+    "crashes of C,",
+    len(over),
+    "at the memory limit,",
+    len(left),
+    "not run",
+)
+if over:
+    print("at the memory limit of %g GB:" % (LIMIT / 2**30), ", ".join(over))
+if left:
+    print("not run, needs --large:", ", ".join(left))
