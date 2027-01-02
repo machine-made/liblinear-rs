@@ -7,8 +7,9 @@ Rust folder: target/debug or target/release, built with `cargo build --bins`.
 It prints each difference and, at the end, the number of equal cases.
 Every program call gets a hard memory limit of 2 GB. A call in which C or Rust asks for more is
 printed as MEMORY-LIMIT. It is never equal, and it is not counted as a difference or a crash.
-The cases in LARGE need more than 2 GB. They are listed as NOT-RUN, and run alone with
-`--large GB`, which sets the limit in GB. Use that only in a Slurm job with enough memory.
+The cases in LARGE need the memory limit in GB that is given there. `--large GB` sets the limit and
+runs the large cases that fit into it, and no others. Use it only in a Slurm job with enough memory.
+A case that needs a higher limit is listed as NOT-RUN and never counts as equal.
 This needs Linux with glibc and a C compiler.
 """
 
@@ -28,7 +29,7 @@ if args.large is not None and not 2 < args.large < 4096:
     cli.error("--large takes a limit in GB above 2")
 LIMIT = int((args.large or 2) * 2**30)
 SECONDS = 20 if args.large is None else 1800
-LARGE = {"train data far"}
+LARGE = {"train data far550m": 12, "train data far": 40}
 C, R = (os.path.abspath(x) + "/" for x in (args.c_folder, args.rust_folder))
 good = "1 1:0.5 2:1\n-1 1:-1 2:0.3\n1 1:0.9 2:2\n-1 1:-0.4 2:-1\n1 1:0.2\n-1 2:-2\n"
 M = "solver_type L2R_LR\nnr_class 2\nlabel 1 -1\nnr_feature 2\nbias -1\nw\n0.5 \n0.25 \n"
@@ -70,6 +71,7 @@ for n, l in dict(
     t("train data " + n, good + l + "\n")
     t("predict data " + n, pt=good + l + "\n")
 
+t("train data far550m", good + "1 550000000:1\n")
 t("empty file", "")
 t("only labels", "1\n-1\n")
 t("predict empty", pt="")
@@ -271,12 +273,14 @@ def both(c):
 same = diff = crashes = 0
 over = []
 left = []
-assert LARGE <= {c[0] for c in T}
+assert set(LARGE) <= {c[0] for c in T}
 for c in T:
-    if (c[0] in LARGE) != (args.large is not None):
-        if c[0] in LARGE:
-            left.append(c[0])
-            print("NOT-RUN", c[0], "| needs more than 2 GB, use --large")
+    if c[0] not in LARGE:
+        if args.large is not None:
+            continue
+    elif (args.large or 0) < LARGE[c[0]]:
+        left.append("%s (%d GB)" % (c[0], LARGE[c[0]]))
+        print("NOT-RUN", c[0], "| needs --large", LARGE[c[0]], "or more")
         continue
     hits.clear()
     a, ea, b, eb = both(c)
@@ -330,4 +334,4 @@ print(
 if over:
     print("at the memory limit of %g GB:" % (LIMIT / 2**30), ", ".join(over))
 if left:
-    print("not run, needs --large:", ", ".join(left))
+    print("not run, needs a higher limit with --large:", ", ".join(left))
