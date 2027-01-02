@@ -300,25 +300,27 @@ fn wrong_weights_are_errors() {
 }
 
 #[test]
-fn a_model_that_is_not_finite_is_an_error() {
+fn a_model_that_is_not_finite_is_kept_as_in_c() {
     let problem = parse_libsvm("1 1:1\n-1 1:-1\n1 1:2\n-1 1:-2\n", -1.0).unwrap();
     let parameter = Parameter::new(SolverType::L2rLrDual);
     // The first dual value of solver 7 is a thousandth of the cost, here 0.
     let weights = [1.0, 1.0, f64::from_bits(1), 1.0];
-    let error = train_with_row_weights(&problem, &parameter, &weights).unwrap_err();
-    let start = "The model weights are not finite.";
-    assert!(error.to_string().starts_with(start), "{error}");
-    let error = cross_validation_with_row_weights(&problem, &parameter, &weights, 4, ONE);
-    assert!(error.unwrap_err().to_string().starts_with(start));
+    let model = train_with_row_weights(&problem, &parameter, &weights).unwrap();
+    assert!(model.weights.iter().any(|weight| !weight.is_finite()));
+    assert_eq!(
+        cross_validation_with_row_weights(&problem, &parameter, &weights, 4, ONE)
+            .unwrap()
+            .len(),
+        4
+    );
     // C gives the same model for a C this small, without row weights.
     let small = Parameter {
         c: 1e-322,
         ..parameter
     };
-    let error = train(&problem, &small).unwrap_err();
-    assert!(error.to_string().starts_with(start), "{error}");
-    let error = cross_validation(&problem, &small, 4).unwrap_err();
-    assert!(error.to_string().starts_with(start), "{error}");
+    let model = train(&problem, &small).unwrap();
+    assert!(model.weights.iter().any(|weight| !weight.is_finite()));
+    assert_eq!(cross_validation(&problem, &small, 4).unwrap().len(), 4);
 }
 
 #[test]

@@ -31,9 +31,10 @@ use crate::{
 ///
 /// # Errors
 ///
-/// Returns an error if the file cannot be read or has no feature.
-/// Returns an error with the line number for an empty line, a label or a value
-/// that is not a finite number, or an index that does not increase from 1.
+/// Returns an error if the file cannot be read.
+/// Returns an error with the line number for an empty line, a label or value
+/// that C cannot read, or an index that does not increase from 1. As in C,
+/// labels and values may be NaN or infinite.
 ///
 /// ```
 /// let path = std::env::temp_dir().join("liblinear_doc_libsvm.txt");

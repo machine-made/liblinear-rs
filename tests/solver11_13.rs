@@ -289,20 +289,12 @@ fn regression_parameter_rules() {
         }
         parameter.regularize_bias = true;
         parameter.p = f64::NAN;
-        assert!(
-            train(&problem, &parameter)
-                .unwrap_err()
-                .to_string()
-                .contains("finite bias, p and nu")
-        );
+        // C checks p < 0 for solver 11, which does not reject NaN.
+        assert!(train(&problem, &parameter).is_ok());
         parameter.p = 0.0;
         problem.labels[0] = f64::INFINITY;
-        assert!(
-            train(&problem, &parameter)
-                .unwrap_err()
-                .to_string()
-                .contains("finite number")
-        );
+        // Regression reads the target as a double, including infinity.
+        assert!(train(&problem, &parameter).is_ok());
         problem.rows.clear();
         problem.labels.clear();
         assert_eq!(

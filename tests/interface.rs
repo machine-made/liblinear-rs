@@ -318,49 +318,92 @@ fn commands_write_the_output_of_c() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep the C and Rust-only command error cases with their JSON checks"
+)]
 fn commands_report_errors_and_json() {
     let folder = folder("command-errors");
     data_file("heart_scale", &folder);
     data_file("targets.txt", &folder);
     let text = |output: &[u8]| String::from_utf8(output.to_vec()).unwrap();
-    for (program, arguments, message) in [
-        (TRAIN, &["-x", "heart_scale"][..], "unknown option: -x"),
-        (TRAIN, &["-s"], "Set a number after -s."),
+    for (program, arguments, stdout, stderr) in [
+        (
+            TRAIN,
+            &["-x", "heart_scale"][..],
+            "Usage: train",
+            "unknown option: -x",
+        ),
+        (TRAIN, &["-s"], "Usage: train", ""),
         (
             TRAIN,
             &["--threads", "0", "heart_scale"],
-            "Set a number after --threads.",
+            "",
+            "ERROR: Set a number after --threads.",
         ),
         (
             TRAIN,
             &["-s", "8", "heart_scale"],
-            "solver 8 does not exist.",
+            "",
+            "ERROR: unknown solver type",
         ),
-        (TRAIN, &["-c", "0", "heart_scale"], "C <= 0"),
-        (TRAIN, &["-v", "1", "heart_scale"], "Set -v to 2 or more."),
+        (TRAIN, &["-c", "0", "heart_scale"], "", "ERROR: C <= 0"),
+        (
+            TRAIN,
+            &["-v", "1", "heart_scale"],
+            "Usage: train",
+            "n-fold cross validation: n must >= 2",
+        ),
         (
             TRAIN,
             &["-C", "-s", "3", "heart_scale"],
-            "Use solver 0, 2 or 11",
+            "Usage: train",
+            "Warm-start parameter search only available",
         ),
-        (TRAIN, &["none"], "Cannot read the data file."),
-        (TRAIN, &[], "Name one training file"),
+        (TRAIN, &["none"], "", "can't open input file none"),
+        (TRAIN, &[], "Usage: train", ""),
         (
             PREDICT,
             &["heart_scale", "none", "out"],
-            "Cannot read the model file.",
+            "",
+            "can't open model file none",
         ),
-        (PREDICT, &["-b", "2", "a", "b", "c"], "Set -b to 0 or 1."),
-        (PREDICT, &["a", "b"], "Name the test file"),
+        (
+            PREDICT,
+            &["-b", "2", "a", "b", "c"],
+            "",
+            "can't open input file a",
+        ),
+        (PREDICT, &["a", "b"], "Usage: predict", ""),
     ] {
         let output = command(program, &folder, arguments);
         assert_eq!(output.status.code(), Some(1), "{arguments:?}");
-        assert!(output.stdout.is_empty(), "{arguments:?}");
-        let error = text(&output.stderr);
-        assert!(
-            error.starts_with(&format!("ERROR: {message}")),
-            "{arguments:?}: {error}"
-        );
+        if stdout.is_empty() {
+            assert!(
+                output.stdout.is_empty(),
+                "{arguments:?}: {:?}",
+                text(&output.stdout)
+            );
+        } else {
+            assert!(
+                text(&output.stdout).starts_with(stdout),
+                "{arguments:?}: {:?}",
+                text(&output.stdout)
+            );
+        }
+        if stderr.is_empty() {
+            assert!(
+                output.stderr.is_empty(),
+                "{arguments:?}: {:?}",
+                text(&output.stderr)
+            );
+        } else {
+            assert!(
+                text(&output.stderr).starts_with(stderr),
+                "{arguments:?}: {:?}",
+                text(&output.stderr)
+            );
+        }
     }
     for program in [TRAIN, PREDICT] {
         assert!(text(&command(program, &folder, &["--help"]).stdout).starts_with("Usage: "));
@@ -416,7 +459,7 @@ fn commands_warn_only_when_needed() {
     ] {
         assert_eq!(errors(arguments), "", "{arguments:?}");
     }
-    let folds = "WARNING: more folds than data rows. Each row is its own fold.\n";
+    let folds = "WARNING: # folds > # data. Will use # folds = # data instead (i.e., leave-one-out cross validation)\n";
     assert_eq!(errors(&["-v", "5", "data"]), folds);
     assert_eq!(errors(&["-C", "-s", "0", "data"]), folds);
     assert!(errors(&["-C", "-v", "2", "data"]).contains("Using -s 2"));
@@ -536,16 +579,12 @@ fn the_reader_names_the_wrong_line() {
     for (text, line, message) in [
         ("1 1:1\n\n-1 1:2\n", 2, "Remove the empty line."),
         ("x 1:1\n", 1, "Set the row label"),
-        ("nan 1:1\n", 1, "Set the row label"),
         ("1 1:1\n1 0:1\n", 2, "Use feature indices"),
         ("1 2:1 2:1\n", 1, "Use feature indices"),
         ("1 3:1 2:1\n", 1, "Use feature indices"),
-        ("1 2147483647:1\n", 1, "Use feature indices"),
-        ("1 -1:1\n", 1, "Replace the value"),
-        ("1 1\n", 1, "Write each feature as index:value."),
+        ("1 -1:1\n", 1, "Use feature indices"),
         ("1 1:\n", 1, "Replace the value"),
-        ("1 1:1e999\n", 1, "Use a finite number."),
-        ("1 1:inf\n", 1, "Use a finite number."),
+        ("1 1:1e999\n", 1, "The value is too large or too small"),
     ] {
         let error = parse_libsvm(text, -1.0).unwrap_err().to_string();
         assert!(
@@ -553,9 +592,23 @@ fn the_reader_names_the_wrong_line() {
             "{text:?}: {error}"
         );
     }
-    assert!(parse_libsvm("", -1.0).is_err());
-    assert!(parse_libsvm("1\n-1\n", -1.0).is_err());
-    assert!(parse_libsvm("1 1:1\n", f64::NAN).is_err());
+    assert_eq!(parse_libsvm("", -1.0).unwrap().rows.len(), 0);
+    assert!(
+        parse_libsvm("1\n-1\n", -1.0)
+            .unwrap()
+            .rows
+            .iter()
+            .all(Vec::is_empty)
+    );
+    assert_eq!(parse_libsvm("1 1\n", -1.0).unwrap().rows[0].len(), 0);
+    let nonfinite = parse_libsvm("nan 1:inf\n", f64::NAN).unwrap();
+    assert!(nonfinite.labels[0].is_nan());
+    assert!(nonfinite.rows[0][0].value.is_infinite());
+    assert!(parse_libsvm("1 1:1\n", f64::NAN).is_ok());
+    assert_eq!(
+        parse_libsvm("1 2147483647:1\n", -1.0).unwrap().nr_feature,
+        i32::MAX as usize
+    );
     // Windows line ends, tabs and a last line without an end are valid.
     let problem = parse_libsvm("1\t1:1 \r\n-1 2:-0\r\n+2.5", 0.0).unwrap();
     assert_eq!(problem.labels, [1.0, -1.0, 2.5]);
@@ -568,7 +621,7 @@ fn the_reader_names_the_wrong_line() {
     );
     let path = folder("bytes").join("data");
     fs::write(&path, [0xff, 0xfe]).unwrap();
-    assert!(matches!(read_libsvm(path, -1.0), Err(Error::File { .. })));
+    assert!(read_libsvm(path, -1.0).is_err());
 }
 
 #[test]
@@ -610,26 +663,35 @@ fn damaged_model_files_return_errors() {
         ("nr_class 2", "nr_class 18446744073709551615"),
         ("nr_feature 2", "nr_feature 18446744073709551615"),
         ("nr_feature 2\n", ""),
-        ("nr_feature 2", "nr_feature 2\nnr_feature 2"),
         ("label 1 -1\n", ""),
         ("label 1 -1", "label 1 x"),
         ("bias 1\n", ""),
-        ("bias 1", "bias nan"),
-        ("bias 1", "bias -1"),
-        ("bias 1", "bias 1\nrho 2"),
         ("bias 1", "bias 1\nextra 2"),
         ("w\n", ""),
         ("3 \n", ""),
-        ("3 \n", "3 \n4 \n"),
-        ("3 \n", "3x \n"),
         ("L2R_LR", "ONECLASS_SVM"),
-        ("L2R_LR", "L2R_L2LOSS_SVR"),
         ("L2R_LR", "MCSVM_CS"),
     ] {
         assert!(good.contains(from));
         assert!(
             Model::from_text(&good.replacen(from, to, 1)).is_err(),
             "{from:?} to {to:?}"
+        );
+    }
+    // C keeps the last header key, accepts nonfinite bias, and stops reading
+    // after the expected number of weights.
+    for (from, to) in [
+        ("nr_feature 2", "nr_feature 2\nnr_feature 2"),
+        ("bias 1", "bias nan"),
+        ("bias 1", "bias -1"),
+        ("bias 1", "bias 1\nrho 2"),
+        ("3 \n", "3 \n4 \n"),
+        ("3 \n", "3x \n"),
+        ("L2R_LR", "L2R_L2LOSS_SVR"),
+    ] {
+        assert!(
+            Model::from_text(&good.replacen(from, to, 1)).is_ok(),
+            "{to}"
         );
     }
     let mut model = Model::from_text(good).unwrap();
@@ -745,21 +807,17 @@ fn an_intercept_needs_a_class_of_the_model() {
 }
 
 #[test]
-fn very_small_probabilities_keep_their_ratios() {
+fn very_small_probabilities_follow_c_zero_division() {
     let text = "solver_type L2R_LR\nnr_class 3\nlabel 1 2 3\nnr_feature 1\nbias -1\nw\n-1000 -1001 -2000 \n";
     let model = Model::from_text(text).unwrap();
     // C writes "nan" here, because 1 / (1 + exp(1000)) is 0 for each class.
     let far = model.predict_probability(&parse_libsvm("1 1:1\n", -1.0).unwrap());
-    // The bits are exact: the library does these same operations in this order.
-    let second = (-1.0_f64).exp();
-    let sum = 1.0 + second;
-    assert_eq!(far.unwrap(), [[1.0 / sum, second / sum, 0.0]]);
-    // These scores have no ratios, and one label is no exception.
+    assert!(far.unwrap()[0].iter().all(|value| value.is_nan()));
+    // C divides each zero probability by a zero sum, also for one class.
     let one = "solver_type L2R_LR\nnr_class 1\nlabel 1\nnr_feature 1\nbias -1\nw\n-1000 \n";
     for model in [model, Model::from_text(one).unwrap()] {
         let endless = model.predict_probability(&parse_libsvm("1 1:1e306\n", -1.0).unwrap());
-        let error = endless.unwrap_err().to_string();
-        assert!(error.contains("minus infinity"), "{error}");
+        assert!(endless.unwrap()[0].iter().all(|value| value.is_nan()));
     }
 }
 
@@ -794,15 +852,19 @@ fn selection_rejects_inputs_that_c_leaves_undefined() {
     // Two rows are enough: each fit has one row and so one class.
     assert_eq!(cross_validation(&data, &logistic, 2).unwrap(), [-1.0, 1.0]);
     assert!(find_parameters(&data, &logistic, 1, None, None).is_err());
-    assert!(find_parameters(&data, &logistic, 2, Some(0.0), None).is_err());
-    assert!(find_parameters(&data, &logistic, 2, Some(f64::INFINITY), None).is_err());
+    // C treats zero as "not given" and caps infinity at its largest C.
+    assert_eq!(
+        find_parameters(&data, &logistic, 2, Some(0.0), None).unwrap(),
+        find_parameters(&data, &logistic, 2, None, None).unwrap()
+    );
+    assert!(find_parameters(&data, &logistic, 2, Some(f64::INFINITY), None).is_ok());
     let dual = Parameter::new(SolverType::L2rLrDual);
     assert!(find_parameters(&data, &dual, 2, None, None).is_err());
     let one = parse_libsvm("1 1:1\n", -1.0).unwrap();
     too_few(cross_validation(&one, &logistic, 2));
-    // C starts from C = 0 here and trains without data.
+    // C starts from C = 0 here; keep the resulting search path.
     let huge = parse_libsvm("1 1:1e200\n-1 1:-1e200\n", -1.0).unwrap();
-    assert!(find_parameters(&huge, &logistic, 2, None, None).is_err());
+    assert!(find_parameters(&huge, &logistic, 2, None, None).is_ok());
 }
 
 proptest! {

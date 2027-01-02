@@ -24,7 +24,7 @@ Linux with glibc 2.39; see `docs/PARITY.md`.
 It covers the whole C interface: the 12 solvers, the LIBSVM data format, model
 files, probabilities, cross-validation, parameter search and the two commands.
 [CONTRACT.md](CONTRACT.md) lists each C function with its Rust call, and the
-few places where the crate is stricter than C on purpose.
+inputs for which C has no defined result and the remaining differences.
 
 **Live demo:** [Every word is a push](https://every-word-is-a-push.vercel.app)
 trains this crate in your browser on up to 54,000 research papers and sorts
@@ -150,8 +150,10 @@ Things to know:
 
 - Feature indices start at 1 and increase within each row.
 - Set `bias` to a nonnegative number to add a bias feature to each row.
-- `train` borrows its inputs and returns an owned `Model`. It does not print.
-  Each call starts the random stream at seed 1, as the C library does.
+- `train` borrows its inputs and returns an owned `Model`. Use
+  `set_message_handler` to receive the solver's progress and warnings as C
+  prints them. Each call starts the random stream at
+  seed 1, as the C library does.
 - `Model` holds the weights, `rho` for one-class models, the labels, and the
   decision values and predictions for the training rows. `Model::predict` and
   `Model::decision_values` score another `Problem`.

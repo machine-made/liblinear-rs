@@ -939,7 +939,7 @@ pub(crate) fn validate(problem: &Problem, parameter: &Parameter) -> Result<(), E
     }
     let solver = parameter.solver_type;
     let classes = !solver.is_regression() && solver != SolverType::OneclassSvm;
-    if classes && problem.rows.is_empty() {
+    if problem.rows.is_empty() {
         return Err(Error::input(0, "Add at least one data row."));
     }
     if problem.rows.len() >= i32::MAX as usize || problem.nr_feature >= i32::MAX as usize {

@@ -8,7 +8,7 @@
 use std::{
     ffi::{OsStr, OsString},
     fmt::Write as _,
-    fs::File,
+    fs::{self, File},
     io::{self, BufWriter, Write},
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -17,7 +17,7 @@ use std::{
 
 use crate::{
     Error, Message, Model, Parameter, Problem, SolverType,
-    cnum::{atof, atoi},
+    cnum::{Scanner, atof, atoi},
     cross_validation_with_row_weights, cross_validation_with_threads, find_parameters_with_threads,
     format::general,
     libsvm::read_row_weights,
@@ -152,8 +152,8 @@ enum Stop {
     Usage(String),
     /// An option error where C prints its usage text to standard output.
     CUsage(Option<Vec<u8>>),
-    /// The text that C prints, and what it means.
-    AsC(String, Option<Error>),
+    /// The text that C prints.
+    AsC(String),
     Failed(Error),
     Output(io::Error),
 }
@@ -236,12 +236,9 @@ fn run(
             return ExitCode::FAILURE;
         }
         Err(Stop::Failed(error)) => return fail(&error.to_string()),
-        Err(Stop::AsC(text, error)) => {
+        Err(Stop::AsC(text)) => {
             // No channel is left if the error stream fails.
             let _ = writeln!(err, "{text}");
-            if let Some(error) = error {
-                let _ = writeln!(err, "ERROR: {error}");
-            }
             // C writes the results before the wrong line too.
             let _ = out.flush();
             return ExitCode::FAILURE;
@@ -280,11 +277,55 @@ fn data_error(path: &OsStr, error: Error) -> Stop {
         Error::File { .. } => cannot_open("input", path),
         _ => return Stop::Failed(error),
     };
-    Stop::AsC(text, Some(error))
+    Stop::AsC(text)
 }
 
 fn cannot_open(kind: &str, path: &OsStr) -> String {
     format!("can't open {kind} file {}", path.to_string_lossy())
+}
+
+/// C prints a model parse error before `predict` reports that it could not
+/// open the model. Keep that order for files whose contents are malformed.
+fn model_error_line(path: &Path, error: &Error) -> Option<String> {
+    let Error::InvalidInput { message, .. } = error else {
+        return None;
+    };
+    if *message == "Use a solver_type name of LIBLINEAR in the model file." {
+        return Some("unknown solver type.\n".to_owned());
+    }
+    if *message == "Remove the unknown key from the model file header."
+        && let Ok(text) = fs::read(path)
+    {
+        let mut input = Scanner::new(&text);
+        let mut classes = 0;
+        while let Some(word) = input.word() {
+            match word {
+                b"solver_type" => {
+                    input.word()?;
+                }
+                b"nr_class" => classes = input.int()?,
+                b"nr_feature" => {
+                    input.int()?;
+                }
+                b"bias" | b"rho" => {
+                    input.double()?;
+                }
+                b"label" => {
+                    for _ in 0..classes.max(0) {
+                        input.int()?;
+                    }
+                }
+                b"w" => break,
+                other => {
+                    return Some(format!(
+                        "unknown text in model file: [{}]\n",
+                        String::from_utf8_lossy(other)
+                    ));
+                }
+            }
+        }
+    }
+    Some("ERROR: fscanf failed to read the model\n".to_owned())
 }
 
 /// Walk through options. The first word without a dash ends them.
@@ -455,7 +496,7 @@ fn train_command(
                     b"Warm-start parameter search only available for -s 0, -s 2 and -s 11".to_vec(),
                 )));
             }
-            solver.ok_or_else(|| Stop::AsC("ERROR: unknown solver type".to_owned(), None))?
+            solver.ok_or_else(|| Stop::AsC("ERROR: unknown solver type".to_owned()))?
         }
         None if options.search => {
             writeln!(err, "Solver not specified. Using -s 2")?;
@@ -483,7 +524,13 @@ fn train_command(
     };
     let problem = read_libsvm(&options.data, options.bias)
         .map_err(|error| data_error(options.data.as_os_str(), error))?;
-    validate(&problem, &options.parameter)?;
+    validate(&problem, &options.parameter).map_err(|error| match &error {
+        Error::InvalidInput { line: 0, message } => {
+            let c_message = message.split(". ").next().unwrap_or(message);
+            Stop::AsC(format!("ERROR: {c_message}"))
+        }
+        _ => Stop::Failed(error),
+    })?;
     let row_weights = options
         .row_weights
         .as_deref()
@@ -507,9 +554,9 @@ fn train_command(
         Some(all) => train_rows(&problem, &options.parameter, all)?,
         None => train_without_scores(&problem, &options.parameter)?,
     };
-    model.save(&options.model).map_err(|error| {
+    model.save(&options.model).map_err(|_error| {
         let name = options.model.to_string_lossy();
-        Stop::AsC(format!("can't save model to file {name}"), Some(error))
+        Stop::AsC(format!("can't save model to file {name}"))
     })?;
     if options.json {
         writeln!(
@@ -638,9 +685,7 @@ fn predict_command(
     }
     // C ignores words after the output file.
     let [data, model_path, output, ..] = options.rest else {
-        return Err(Stop::Usage(
-            "Name the test file, the model file and the output file after the options.".to_owned(),
-        ));
+        return Err(Stop::CUsage(None));
     };
     // C opens the files in this order, so a missing model leaves an empty output.
     let not_read = |source| {
@@ -652,14 +697,14 @@ fn predict_command(
         source,
     };
     let input = File::open(data).map_err(not_read)?;
-    let file = File::create(output)
-        .map_err(|source| Stop::AsC(cannot_open("output", output), Some(not_written(source))))?;
-    let model = Model::load(model_path)
-        .map_err(|error| Stop::AsC(cannot_open("model", model_path), Some(error)))?;
+    let file = File::create(output).map_err(|_| Stop::AsC(cannot_open("output", output)))?;
+    let model = Model::load(model_path).map_err(|error| {
+        let line = model_error_line(Path::new(model_path), &error).unwrap_or_default();
+        Stop::AsC(format!("{line}{}", cannot_open("model", model_path)))
+    })?;
     if probability && !model.parameter.solver_type.has_probability() {
         return Err(Stop::AsC(
             "probability output is only supported for logistic regression".to_owned(),
-            Some(Error::NoProbability),
         ));
     }
     let (problem, stop) = model.read_until_error(input)?;

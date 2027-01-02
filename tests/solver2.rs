@@ -248,6 +248,12 @@ fn train_rejects_invalid_inputs() {
         if case == 4 {
             problem.bias = 0.0;
         }
-        assert!(train(&problem, &parameter).is_err(), "case {case}");
+        // C's comparisons accept these nonfinite values and fractional labels.
+        // The other cases fail C's parameter checks or have no defined result.
+        if matches!(case, 2 | 3 | 8 | 11 | 14) {
+            assert!(train(&problem, &parameter).is_ok(), "case {case}");
+        } else {
+            assert!(train(&problem, &parameter).is_err(), "case {case}");
+        }
     }
 }

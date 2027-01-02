@@ -26,7 +26,7 @@
 //! ## Error model
 //!
 //! `Error` names the failed check and the correction.
-//! The library does not print.
+//! The library sends progress and warnings to `set_message_handler`, when set.
 //! An empty problem returns an error and has no numeric result.
 //!
 //! ## Determinism class
@@ -48,7 +48,7 @@
 //! The solver checks measure that match only on the saved cases.
 //! Bit equality on those cases does not prove other inputs.
 //! The exp and log table does not prove another C library.
-//! Nonfinite inputs have no solver result.
+//! Nonfinite inputs can produce nonfinite results as in C.
 //! Nu of 1 has no finite one-class parity result.
 //! A NaN from the extra BLAS checks can change its sign or payload.
 //! These checks do not prove a speed claim.

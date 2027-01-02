@@ -74,20 +74,22 @@ fn error(problem: &Problem, parameter: &Parameter) -> String {
 }
 
 #[test]
-fn start_weights_need_the_right_count_and_finite_values() {
+fn start_weights_need_the_right_count() {
     let problem = problem([1.0, -1.0], 1.0);
     let with = |weights: &[f64]| Parameter {
         init_sol: Some(weights.to_vec()),
         ..Parameter::new(SolverType::L2rLr)
     };
     train(&problem, &with(&[0.5, 0.5])).unwrap();
-    for wrong in [&[0.5][..], &[0.5, 0.5, 0.5], &[0.5, f64::NAN]] {
+    for wrong in [&[0.5][..], &[0.5, 0.5, 0.5]] {
         let message = error(&problem, &with(wrong));
         assert!(
-            message.contains("Set one finite initial weight for each model weight."),
+            message.contains("Set one initial weight for each model weight."),
             "{wrong:?}: {message}"
         );
     }
+    // C passes a NaN initial weight into the solver without rejecting it.
+    assert!(train(&problem, &with(&[0.5, f64::NAN])).is_ok());
 }
 
 #[test]
@@ -96,15 +98,18 @@ fn class_labels_use_the_whole_i32_range() {
     let (low, high) = (f64::from(i32::MIN), f64::from(i32::MAX));
     let model = train(&problem([low, high], -1.0), &parameter).unwrap();
     assert_eq!(model.labels, Some(vec![i32::MIN, i32::MAX]));
-    for labels in [[low - 1.0, high], [low, high + 1.0], [0.5, 1.0]] {
+    for labels in [[low - 1.0, high], [low, high + 1.0]] {
         let mut wrong = problem([1.0, -1.0], -1.0);
         wrong.labels = labels.to_vec();
         let message = error(&wrong, &parameter);
         assert!(
-            message.contains("Set each class label to an integer in the i32 range."),
+            message.contains("Set each class label to a number in the i32 range."),
             "{labels:?}: {message}"
         );
     }
+    // C converts a fractional class label to int before grouping the classes.
+    let model = train(&problem([0.5, 1.0], -1.0), &parameter).unwrap();
+    assert_eq!(model.labels, Some(vec![0, 1]));
 }
 
 #[test]
@@ -115,7 +120,11 @@ fn the_feature_count_has_two_limits() {
         wrong.nr_feature = count;
         let message = error(&wrong, &parameter);
         assert!(
-            message.contains("Use row and feature counts from 1 to 2147483646."),
+            message.contains(if count == 0 {
+                "Use features with ordered indices"
+            } else {
+                "Use row and feature counts below 2147483647."
+            }),
             "{count}: {message}"
         );
     }

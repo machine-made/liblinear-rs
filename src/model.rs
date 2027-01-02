@@ -395,14 +395,11 @@ impl Model {
     /// Only the logistic regression solvers 0, 6 and 7 give probabilities.
     /// Unless the model has two classes, the values are the scaled
     /// one-class-against-rest probabilities, as in C `predict_probability`. If all
-    /// of them are too small for a number, C returns NaN. This method returns
-    /// their true ratios.
+    /// of them are too small for a number, the results are NaN as in C.
     ///
     /// # Errors
     ///
     /// Returns an error for a model of another solver.
-    /// Returns an error if a model with one label, or with more than two, gives
-    /// minus infinity for all scores of a row, because the ratios are then unknown.
     /// Returns the same row errors as [`Model::decision_values`].
     ///
     /// ```

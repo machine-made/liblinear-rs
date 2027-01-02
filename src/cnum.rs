@@ -395,3 +395,36 @@ impl<'a> Scanner<'a> {
         (count > 0).then(|| width.saturating_add(prefix).saturating_add(count))
     }
 }
+
+#[cfg(test)]
+mod glibc_tests {
+    use super::strtod;
+
+    #[test]
+    fn strtod_reads_the_numbers_of_glibc() {
+        // Bits, consumed bytes, and ERANGE were measured with glibc strtod.
+        for (text, bits, length, out_of_range) in [
+            ("  -0", 0x8000_0000_0000_0000, 4, false),
+            ("+.5tail", 0x3fe0_0000_0000_0000, 3, false),
+            ("0x1.8p+2!", 0x4018_0000_0000_0000, 8, false),
+            ("1e-310", 0x0000_1268_8b70_e62b, 6, true),
+            ("1e999", 0x7ff0_0000_0000_0000, 5, true),
+            ("-inf", 0xfff0_0000_0000_0000, 4, false),
+            ("Infinityx", 0x7ff0_0000_0000_0000, 8, false),
+            ("0x1p-1074", 1, 9, false),
+            ("0x1p-1075", 0, 9, true),
+            ("2.2250738585072014e-308", 0x0010_0000_0000_0000, 23, false),
+        ] {
+            let found = strtod(text.as_bytes());
+            assert_eq!(found.value.to_bits(), bits, "{text}");
+            assert_eq!(found.length, length, "{text}");
+            assert_eq!(found.out_of_range, out_of_range, "{text}");
+        }
+        for (text, length) in [("nan(tag)", 8), ("nan(", 3)] {
+            let found = strtod(text.as_bytes());
+            assert!(found.value.is_nan(), "{text}");
+            assert_eq!(found.length, length, "{text}");
+            assert!(!found.out_of_range, "{text}");
+        }
+    }
+}
