@@ -483,6 +483,7 @@ fn train_command(
     err: &mut dyn Write,
 ) -> Result<(), Stop> {
     let mut options = train_options(arguments)?;
+    let mut unknown_solver = false;
     let solver = match options.solver {
         Some(number) => {
             let solver = SolverType::try_from(number).ok();
@@ -496,7 +497,10 @@ fn train_command(
                     b"Warm-start parameter search only available for -s 0, -s 2 and -s 11".to_vec(),
                 )));
             }
-            solver.ok_or_else(|| Stop::AsC("ERROR: unknown solver type".to_owned()))?
+            if solver.is_none() {
+                unknown_solver = true;
+            }
+            solver.unwrap_or(SolverType::L2rL2lossSvcDual)
         }
         None if options.search => {
             writeln!(err, "Solver not specified. Using -s 2")?;
@@ -524,6 +528,20 @@ fn train_command(
     };
     let problem = read_libsvm(&options.data, options.bias)
         .map_err(|error| data_error(options.data.as_os_str(), error))?;
+    if unknown_solver {
+        let message = if options.parameter.eps <= 0.0 {
+            "eps <= 0"
+        } else if options.parameter.c <= 0.0 {
+            "C <= 0"
+        } else if !options.parameter.regularize_bias && problem.bias != 1.0 {
+            "To not regularize bias, must specify -B 1 along with -R"
+        } else if !options.parameter.regularize_bias {
+            "-R option supported only for solver L2R_LR, L2R_L2LOSS_SVC, L1R_L2LOSS_SVC, L1R_LR, and L2R_L2LOSS_SVR"
+        } else {
+            "unknown solver type"
+        };
+        return Err(Stop::AsC(format!("ERROR: {message}")));
+    }
     validate(&problem, &options.parameter).map_err(|error| match &error {
         Error::InvalidInput { line: 0, message } => {
             let c_message = message.split(". ").next().unwrap_or(message);
@@ -684,9 +702,7 @@ fn predict_command(
         return Err(Stop::CUsage(None));
     }
     // C ignores words after the output file.
-    let [data, model_path, output, ..] = options.rest else {
-        return Err(Stop::CUsage(None));
-    };
+    let data = &options.rest[0];
     // C opens the files in this order, so a missing model leaves an empty output.
     let not_read = |source| {
         let action = "read the data file";
@@ -697,6 +713,9 @@ fn predict_command(
         source,
     };
     let input = File::open(data).map_err(not_read)?;
+    let [_, model_path, output, ..] = options.rest else {
+        return Err(Stop::AsC("missing model or output file".to_owned()));
+    };
     let file = File::create(output).map_err(|_| Stop::AsC(cannot_open("output", output)))?;
     let model = Model::load(model_path).map_err(|error| {
         let line = model_error_line(Path::new(model_path), &error).unwrap_or_default();

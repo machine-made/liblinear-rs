@@ -72,6 +72,14 @@ for n, l in dict(
     t("predict data " + n, pt=good + l + "\n")
 
 t("train data far550m", good + "1 550000000:1\n")
+for name, opts in [
+    ("train unknown solver missing file", ["-s", "8", "missing_file"]),
+    ("train unknown solver zero C", ["-s", "8", "-c", "0", "d"]),
+    ("train unknown solver zero eps", ["-s", "8", "-e", "0", "d"]),
+    ("predict missing input one word", ["a"]),
+    ("predict missing input two words", ["a", "b"]),
+]:
+    t(name, o=opts)
 t("empty file", "")
 t("only labels", "1\n-1\n")
 t("predict empty", pt="")
@@ -249,6 +257,12 @@ def one(kind, c, d):
         return [r[0], r[1]], [r[2]]
     W("d", text)
     W("p", pt)
+    if n.startswith("train unknown solver "):
+        r = run(d, [ex("train"), *o])
+        return [r[0], r[1], None], [r[2]]
+    if n.startswith("predict missing input "):
+        r = run(d, [ex("predict"), *o])
+        return [r[0], r[1], None], [r[2]]
     if m is None:
         r = run(d, [ex("train"), *o, "d", "m"])
         out += [r[0], r[1]]

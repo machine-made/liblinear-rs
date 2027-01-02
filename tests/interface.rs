@@ -374,7 +374,7 @@ fn commands_report_errors_and_json() {
             "",
             "can't open input file a",
         ),
-        (PREDICT, &["a", "b"], "Usage: predict", ""),
+        (PREDICT, &["a", "b"], "", "can't open input file a"),
     ] {
         let output = command(program, &folder, arguments);
         assert_eq!(output.status.code(), Some(1), "{arguments:?}");
