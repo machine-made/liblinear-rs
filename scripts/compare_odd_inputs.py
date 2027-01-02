@@ -22,10 +22,10 @@ def outcome(c, rust, memory_hits):
         return "MEMORY-LIMIT"
     if any(isinstance(x, int) and x < 0 for x in rust):
         return "RUST-CRASH"
-    if any(isinstance(x, int) and x < 0 for x in c):
-        return "C-CRASH"
     if "timeout" in c or "timeout" in rust:
         return "TIMEOUT"
+    if any(isinstance(x, int) and x < 0 for x in c):
+        return "C-CRASH"
     return "EQUAL" if c == rust else "DIFF"
 
 
@@ -34,6 +34,9 @@ if "--test-counting" in sys.argv:
         ("both same signal", [-11, b""], [-11, b""], "RUST-CRASH"),
         ("both timeout", ["timeout", b"partial"], ["timeout", b"partial"], "TIMEOUT"),
         ("Rust alone signal", [0, b""], [-11, b""], "RUST-CRASH"),
+        ("C signal, Rust timeout", [-11, b""], ["timeout", b"partial"], "TIMEOUT"),
+        ("C signal, Rust normal", [-11, b""], [0, b""], "C-CRASH"),
+        ("C timeout, Rust normal", ["timeout", b"partial"], [0, b""], "TIMEOUT"),
     ]:
         actual = outcome(c, rust, set())
         assert actual == expected, (name, actual)
