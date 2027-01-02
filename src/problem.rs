@@ -136,8 +136,7 @@ impl Problem {
     ///
     /// # Errors
     ///
-    /// Returns an error if the label and row counts differ, the bias is not
-    /// finite, or no row has a feature.
+    /// Returns an error if the label and row counts differ.
     ///
     /// ```
     /// use liblinear::{Feature, Problem};
@@ -154,9 +153,6 @@ impl Problem {
             .map(|feature| feature.index)
             .max()
             .unwrap_or(0);
-        if nr_feature == 0 {
-            return Err(Error::input(0, "Add at least one feature to the rows."));
-        }
         Self::with_width(labels, rows, nr_feature, bias)
     }
 
@@ -168,9 +164,6 @@ impl Problem {
     ) -> Result<Self, Error> {
         if labels.len() != rows.len() {
             return Err(Error::input(0, "Set one label for each data row."));
-        }
-        if !bias.is_finite() {
-            return Err(Error::input(0, "Set the bias to a finite number."));
         }
         if bias >= 0.0 {
             let index = nr_feature.checked_add(1).ok_or_else(Error::overflow)?;

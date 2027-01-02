@@ -6,24 +6,25 @@
 //! not part of the library interface.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fmt::Write as _,
-    fs::File,
+    fs::{self, File},
     io::{self, BufWriter, Write},
     num::NonZeroUsize,
     path::{Path, PathBuf},
     process::ExitCode,
-    str::FromStr,
 };
 
 use crate::{
-    Error, Model, Parameter, ParameterSearch, Problem, SolverType,
+    Error, Message, Model, Parameter, Problem, SolverType,
+    cnum::{Scanner, atof, atoi},
     cross_validation_with_row_weights, cross_validation_with_threads, find_parameters_with_threads,
     format::general,
     libsvm::read_row_weights,
     read_libsvm,
     select::matches,
-    train::{train_rows, train_without_scores},
+    set_message_handler,
+    train::{train_rows, train_without_scores, validate},
 };
 
 const TRAIN_HELP: &str = "\
@@ -62,7 +63,7 @@ Options:
   -v n         print the result of n-fold cross-validation; write no model
   -C           search the best C for solver 0 or 2, or C and p for solver 11;
                write no model
-  -q           do not print the search steps
+  -q           do not print the progress of the training and the search
   --threads n  use n threads for -v and -C with solver 0, 2 or 11 (default 1);
                the results are the same for any n
   --json       print the result as one JSON line
@@ -91,11 +92,68 @@ Example:
   liblinear-predict -b 1 heart_scale heart.model heart.out
 ";
 
+const C_TRAIN_HELP: &str = "\
+Usage: train [options] training_set_file [model_file]
+options:
+-s type : set type of solver (default 1)
+  for multi-class classification
+        0 -- L2-regularized logistic regression (primal)
+        1 -- L2-regularized L2-loss support vector classification (dual)
+        2 -- L2-regularized L2-loss support vector classification (primal)
+        3 -- L2-regularized L1-loss support vector classification (dual)
+        4 -- support vector classification by Crammer and Singer
+        5 -- L1-regularized L2-loss support vector classification
+        6 -- L1-regularized logistic regression
+        7 -- L2-regularized logistic regression (dual)
+  for regression
+       11 -- L2-regularized L2-loss support vector regression (primal)
+       12 -- L2-regularized L2-loss support vector regression (dual)
+       13 -- L2-regularized L1-loss support vector regression (dual)
+  for outlier detection
+       21 -- one-class support vector machine (dual)
+-c cost : set the parameter C (default 1)
+-p epsilon : set the epsilon in loss function of SVR (default 0.1)
+-n nu : set the parameter nu of one-class SVM (default 0.5)
+-e epsilon : set tolerance of termination criterion
+       -s 0 and 2
+               |f'(w)|_2 <= eps*min(pos,neg)/l*|f'(w0)|_2,
+               where f is the primal function and pos/neg are # of
+               positive/negative data (default 0.01)
+       -s 11
+               |f'(w)|_2 <= eps*|f'(w0)|_2 (default 0.0001)
+       -s 1, 3, 4, 7, and 21
+               Dual maximal violation <= eps; similar to libsvm (default 0.1 except 0.01 for -s 21)
+      -s 5 and 6
+               |f'(w)|_1 <= eps*min(pos,neg)/l*|f'(w0)|_1,
+               where f is the primal function (default 0.01)
+       -s 12 and 13
+               |f'(alpha)|_1 <= eps |f'(alpha0)|,
+               where f is the dual function (default 0.1)
+-B bias : if bias >= 0, instance x becomes [x; bias]; if < 0, no bias term added (default -1)
+-R : not regularize the bias; must with -B 1 to have the bias; DON'T use this unless you know what it is
+       (for -s 0, 2, 5, 6, 11)
+-wi weight: weights adjust the parameter C of different classes (see README for details)
+-v n: n-fold cross validation mode
+-C : find parameters (C for -s 0, 2 and C, p for -s 11)
+-q : quiet mode (no outputs)
+";
+
+const C_PREDICT_HELP: &str = "\
+Usage: predict [options] test_file model_file output_file
+options:
+-b probability_estimates: whether to output probability estimates, 0 or 1 (default 0); currently for logistic regression only
+-q : quiet mode (no outputs)
+";
+
 /// Why a command stopped.
 enum Stop {
     Help,
     Version,
     Usage(String),
+    /// An option error where C prints its usage text to standard output.
+    CUsage(Option<Vec<u8>>),
+    /// The text that C prints.
+    AsC(String),
     Failed(Error),
     Output(io::Error),
 }
@@ -121,6 +179,7 @@ pub fn run_train(arguments: &[OsString], out: &mut dyn Write, err: &mut dyn Writ
     run(
         "liblinear-train",
         TRAIN_HELP,
+        C_TRAIN_HELP,
         train_command,
         arguments,
         out,
@@ -135,6 +194,7 @@ pub fn run_predict(arguments: &[OsString], out: &mut dyn Write, err: &mut dyn Wr
     run(
         "liblinear-predict",
         PREDICT_HELP,
+        C_PREDICT_HELP,
         predict_command,
         arguments,
         out,
@@ -145,12 +205,14 @@ pub fn run_predict(arguments: &[OsString], out: &mut dyn Write, err: &mut dyn Wr
 fn run(
     name: &str,
     help: &str,
+    c_help: &str,
     command: Command,
     arguments: &[OsString],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
     let result = command(arguments, out, err);
+    set_message_handler(None);
     let mut fail = |message: &str| {
         // No channel is left if the error stream fails.
         let _ = writeln!(err, "ERROR: {message}");
@@ -164,7 +226,23 @@ fn run(
         Err(Stop::Usage(message)) => {
             return fail(&format!("{message}\nRun {name} --help for the options."));
         }
+        Err(Stop::CUsage(line)) => {
+            if let Some(line) = line {
+                let _ = err.write_all(&line);
+                let _ = writeln!(err);
+            }
+            let _ = out.write_all(c_help.as_bytes());
+            let _ = out.flush();
+            return ExitCode::FAILURE;
+        }
         Err(Stop::Failed(error)) => return fail(&error.to_string()),
+        Err(Stop::AsC(text)) => {
+            // No channel is left if the error stream fails.
+            let _ = writeln!(err, "{text}");
+            // C writes the results before the wrong line too.
+            let _ = out.flush();
+            return ExitCode::FAILURE;
+        }
     };
     match written.and_then(|()| out.flush()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -174,52 +252,138 @@ fn run(
     }
 }
 
+/// Send the progress of the library to the streams that C uses.
+fn show_all(message: Message<'_>) {
+    // The result of the command does not depend on these texts.
+    let _ = match message {
+        Message::Progress(text) => io::stdout().write_all(text.as_bytes()),
+        Message::Warning(text) => io::stderr().write_all(text.as_bytes()),
+    };
+}
+
+fn show_warnings(message: Message<'_>) {
+    if matches!(message, Message::Warning(_)) {
+        show_all(message);
+    }
+}
+
+/// Explain an error in a data file after the line that C prints.
+fn data_error(path: &OsStr, error: Error) -> Stop {
+    let text = match &error {
+        Error::InvalidInput { line: 1.., .. } => match &error {
+            Error::InvalidInput { line, .. } => format!("Wrong input format at line {line}"),
+            _ => String::new(),
+        },
+        Error::File { .. } => cannot_open("input", path),
+        _ => return Stop::Failed(error),
+    };
+    Stop::AsC(text)
+}
+
+fn cannot_open(kind: &str, path: &OsStr) -> String {
+    format!("can't open {kind} file {}", path.to_string_lossy())
+}
+
+/// C prints a model parse error before `predict` reports that it could not
+/// open the model. Keep that order for files whose contents are malformed.
+fn model_error_line(path: &Path, error: &Error) -> Option<String> {
+    let Error::InvalidInput { message, .. } = error else {
+        return None;
+    };
+    if *message == "Use a solver_type name of LIBLINEAR in the model file." {
+        return Some("unknown solver type.\n".to_owned());
+    }
+    if *message == "Remove the unknown key from the model file header."
+        && let Ok(text) = fs::read(path)
+    {
+        let mut input = Scanner::new(&text);
+        let mut classes = 0;
+        while let Some(word) = input.word() {
+            match word {
+                b"solver_type" => {
+                    input.word()?;
+                }
+                b"nr_class" => classes = input.int()?,
+                b"nr_feature" => {
+                    input.int()?;
+                }
+                b"bias" | b"rho" => {
+                    input.double()?;
+                }
+                b"label" => {
+                    for _ in 0..classes.max(0) {
+                        input.int()?;
+                    }
+                }
+                b"w" => break,
+                other => {
+                    return Some(format!(
+                        "unknown text in model file: [{}]\n",
+                        String::from_utf8_lossy(other)
+                    ));
+                }
+            }
+        }
+    }
+    Some("ERROR: fscanf failed to read the model\n".to_owned())
+}
+
 /// Walk through options. The first word without a dash ends them.
 struct Options<'a> {
     rest: &'a [OsString],
 }
 
 impl<'a> Options<'a> {
-    fn next(&mut self) -> Result<Option<&'a str>, Stop> {
-        let Some((first, rest)) = self.rest.split_first() else {
-            return Ok(None);
-        };
+    fn next(&mut self) -> Option<&'a OsStr> {
+        let (first, rest) = self.rest.split_first()?;
         if !first.as_encoded_bytes().starts_with(b"-") {
-            return Ok(None);
+            return None;
         }
         self.rest = rest;
-        first
-            .to_str()
-            .map(Some)
-            .ok_or_else(|| Stop::Usage("An option is not valid text.".to_owned()))
+        Some(first)
     }
 
-    fn path(&mut self, option: &str) -> Result<PathBuf, Stop> {
+    fn path(&mut self, option: &str) -> Result<&'a OsString, Stop> {
         let (first, rest) = self
             .rest
             .split_first()
             .ok_or_else(|| Stop::Usage(format!("Name a file after {option}.")))?;
         self.rest = rest;
-        Ok(first.into())
+        Ok(first)
     }
 
-    fn value<T: FromStr>(&mut self, option: &str) -> Result<T, Stop> {
-        let missing = || Stop::Usage(format!("Set a number after {option}."));
-        let (first, rest) = self.rest.split_first().ok_or_else(missing)?;
+    /// Return the text of the next number.
+    fn value(&mut self, option: &OsStr) -> Result<&'a [u8], Stop> {
+        let (first, rest) = self.rest.split_first().ok_or_else(|| {
+            Stop::Usage(format!("Set a number after {}.", option.to_string_lossy()))
+        })?;
         self.rest = rest;
-        first
-            .to_str()
-            .and_then(|text| text.parse().ok())
-            .ok_or_else(missing)
+        Ok(first.as_encoded_bytes())
+    }
+
+    /// Read a number as C does: text that is not a number counts as 0.
+    fn real(&mut self, option: &OsStr) -> Result<f64, Stop> {
+        self.value(option).map(atof)
+    }
+
+    fn whole(&mut self, option: &OsStr) -> Result<i32, Stop> {
+        self.value(option).map(atoi)
     }
 }
 
-fn unknown(option: &str) -> Stop {
-    Stop::Usage(format!("unknown option: {option}"))
+/// C looks at one letter only, so `-solver 2` is `-s 2`.
+fn letter(option: &OsStr) -> u8 {
+    option.as_encoded_bytes().get(1).copied().unwrap_or(0)
+}
+
+fn unknown(option: &OsStr) -> Stop {
+    let mut line = b"unknown option: -".to_vec();
+    line.push(letter(option));
+    Stop::CUsage(Some(line))
 }
 
 struct TrainOptions {
-    solver: Option<SolverType>,
+    solver: Option<i32>,
     parameter: Parameter,
     eps: Option<f64>,
     c: Option<f64>,
@@ -253,33 +417,44 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
         data: PathBuf::new(),
         model: PathBuf::new(),
     };
-    while let Some(option) = options.next()? {
-        match option {
-            "-s" => {
-                result.solver = Some(SolverType::try_from(options.value::<i32>(option)?)?);
+    while let Some(option) = options.next() {
+        match option.to_str() {
+            Some("-W") => result.row_weights = Some(options.path("-W")?.into()),
+            Some("--threads") => {
+                let threads = std::str::from_utf8(options.value(option)?);
+                result.threads = threads
+                    .ok()
+                    .and_then(|text| text.parse().ok())
+                    .ok_or_else(|| Stop::Usage("Set a number after --threads.".to_owned()))?;
             }
-            "-c" => result.c = Some(options.value(option)?),
-            "-p" => result.p = Some(options.value(option)?),
-            "-n" => result.parameter.nu = options.value(option)?,
-            "-e" => result.eps = Some(options.value(option)?),
-            "-B" => result.bias = options.value(option)?,
-            "-W" => result.row_weights = Some(options.path(option)?),
-            "-v" => result.folds = Some(options.value(option)?),
-            "-C" => result.search = true,
-            "-R" => result.parameter.regularize_bias = false,
-            "-q" => result.quiet = true,
-            "--threads" => result.threads = options.value(option)?,
-            "-h" | "--help" => return Err(Stop::Help),
-            "--version" => return Err(Stop::Version),
-            "--json" => result.json = true,
-            _ => {
-                let label = option
-                    .strip_prefix("-w")
-                    .and_then(|label| label.parse().ok())
-                    .ok_or_else(|| unknown(option))?;
-                let weight = options.value(option)?;
-                result.parameter.class_weights.push((label, weight));
-            }
+            Some("-h" | "--help") => return Err(Stop::Help),
+            Some("--version") => return Err(Stop::Version),
+            Some("--json") => result.json = true,
+            _ if options.rest.is_empty() => return Err(Stop::CUsage(None)),
+            _ => match letter(option) {
+                b's' => result.solver = Some(options.whole(option)?),
+                b'c' => result.c = Some(options.real(option)?),
+                b'p' => result.p = Some(options.real(option)?),
+                b'n' => result.parameter.nu = options.real(option)?,
+                b'e' => result.eps = Some(options.real(option)?),
+                b'B' => result.bias = options.real(option)?,
+                b'w' => {
+                    let label = option.as_encoded_bytes().get(2..).unwrap_or_default();
+                    let weight = options.real(option)?;
+                    result.parameter.class_weights.push((atoi(label), weight));
+                }
+                b'v' => {
+                    let folds = options.whole(option)?;
+                    let folds = usize::try_from(folds).ok().filter(|folds| *folds >= 2);
+                    result.folds = Some(folds.ok_or_else(|| {
+                        Stop::CUsage(Some(b"n-fold cross validation: n must >= 2".to_vec()))
+                    })?);
+                }
+                b'C' => result.search = true,
+                b'R' => result.parameter.regularize_bias = false,
+                b'q' => result.quiet = true,
+                _ => return Err(unknown(option)),
+            },
         }
     }
     let (data, model) = match options.rest {
@@ -288,18 +463,12 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
             model.push(".model");
             (data, model)
         }
-        [data, model] => (data, model.clone()),
-        _ => {
-            return Err(Stop::Usage(
-                "Name one training file and at most one model file after the options.".to_owned(),
-            ));
-        }
+        // C ignores words after the model file.
+        [data, model, ..] => (data, model.clone()),
+        [] => return Err(Stop::CUsage(None)),
     };
     result.data = data.into();
     result.model = model.into();
-    if result.folds.is_some_and(|folds| folds < 2) {
-        return Err(Stop::Usage("Set -v to 2 or more.".to_owned()));
-    }
     if result.search && result.row_weights.is_some() {
         return Err(Stop::Usage(
             "The search -C does not take row weights. Remove -W or -C.".to_owned(),
@@ -308,42 +477,92 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
     Ok(result)
 }
 
+#[expect(
+    clippy::float_cmp,
+    reason = "LIBLINEAR checks whether bias is exactly 1.0"
+)]
+fn unknown_solver_error(parameter: &Parameter, problem: &Problem) -> Stop {
+    let message = if parameter.eps <= 0.0 {
+        "eps <= 0"
+    } else if parameter.c <= 0.0 {
+        "C <= 0"
+    } else if !parameter.regularize_bias && problem.bias != 1.0 {
+        "To not regularize bias, must specify -B 1 along with -R"
+    } else if !parameter.regularize_bias {
+        "-R option supported only for solver L2R_LR, L2R_L2LOSS_SVC, L1R_L2LOSS_SVC, L1R_LR, and L2R_L2LOSS_SVR"
+    } else {
+        "unknown solver type"
+    };
+    Stop::AsC(format!("ERROR: {message}"))
+}
+
 fn train_command(
     arguments: &[OsString],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Stop> {
     let mut options = train_options(arguments)?;
+    let mut unknown_solver = false;
     let solver = match options.solver {
-        Some(solver) => solver,
+        Some(number) => {
+            let solver = SolverType::try_from(number).ok();
+            if options.search
+                && !matches!(
+                    solver,
+                    Some(SolverType::L2rLr | SolverType::L2rL2lossSvc | SolverType::L2rL2lossSvr)
+                )
+            {
+                return Err(Stop::CUsage(Some(
+                    b"Warm-start parameter search only available for -s 0, -s 2 and -s 11".to_vec(),
+                )));
+            }
+            if solver.is_none() {
+                unknown_solver = true;
+            }
+            solver.unwrap_or(SolverType::L2rL2lossSvcDual)
+        }
         None if options.search => {
             writeln!(err, "Solver not specified. Using -s 2")?;
             SolverType::L2rL2lossSvc
         }
         None => SolverType::L2rL2lossSvcDual,
     };
+    // Standard output holds only the result with --json.
+    set_message_handler(Some(if options.quiet || options.json {
+        show_warnings
+    } else {
+        show_all
+    }));
     let default = Parameter::new(solver);
     options.parameter = Parameter {
         solver_type: solver,
-        eps: options.eps.unwrap_or(default.eps),
+        // C marks "not given" with infinity.
+        eps: options
+            .eps
+            .filter(|eps| *eps != f64::INFINITY)
+            .unwrap_or(default.eps),
         c: options.c.unwrap_or(default.c),
         p: options.p.unwrap_or(default.p),
         ..options.parameter
     };
-    let problem = read_libsvm(&options.data, options.bias)?;
+    let problem = read_libsvm(&options.data, options.bias)
+        .map_err(|error| data_error(options.data.as_os_str(), error))?;
+    if unknown_solver {
+        return Err(unknown_solver_error(&options.parameter, &problem));
+    }
+    validate(&problem, &options.parameter).map_err(|error| match &error {
+        Error::InvalidInput { line: 0, message } => {
+            let c_message = message.split(". ").next().unwrap_or(message);
+            Stop::AsC(format!("ERROR: {c_message}"))
+        }
+        _ => Stop::Failed(error),
+    })?;
     let row_weights = options
         .row_weights
         .as_deref()
         .map(read_row_weights)
         .transpose()?;
-    warn_about_weights(&problem, &options.parameter, err)?;
     let folds = options.folds.unwrap_or(5);
-    if (options.search || options.folds.is_some()) && folds > problem.rows.len() {
-        writeln!(
-            err,
-            "WARNING: more folds than data rows. Each row is its own fold."
-        )?;
-    }
     if options.search {
         return search(&problem, &options, folds, out);
     }
@@ -361,7 +580,10 @@ fn train_command(
         Some(all) => train_rows(&problem, &options.parameter, all)?,
         None => train_without_scores(&problem, &options.parameter)?,
     };
-    model.save(&options.model)?;
+    model.save(&options.model).map_err(|_error| {
+        let name = options.model.to_string_lossy();
+        Stop::AsC(format!("can't save model to file {name}"))
+    })?;
     if options.json {
         writeln!(
             out,
@@ -375,43 +597,26 @@ fn train_command(
     Ok(())
 }
 
-fn warn_about_weights(
-    problem: &Problem,
-    parameter: &Parameter,
-    err: &mut dyn Write,
-) -> Result<(), Stop> {
-    if parameter.solver_type.is_regression() || parameter.solver_type == SolverType::OneclassSvm {
-        return Ok(());
-    }
-    for (label, _) in &parameter.class_weights {
-        if matches(
-            &vec![f64::from(*label); problem.labels.len()],
-            &problem.labels,
-        ) == 0
-        {
-            writeln!(
-                err,
-                "WARNING: class label {label} specified in weight is not found"
-            )?;
-        }
-    }
-    Ok(())
-}
-
 fn search(
     problem: &Problem,
     options: &TrainOptions,
     folds: usize,
     out: &mut dyn Write,
 ) -> Result<(), Stop> {
-    // C takes a start value of zero or less as "not given".
-    let given = |value: Option<f64>| value.filter(|value| *value > 0.0);
+    if !options.json {
+        writeln!(
+            out,
+            "Doing parameter search with {folds}-fold cross validation."
+        )?;
+        // The steps follow on the same stream.
+        out.flush()?;
+    }
     let best = find_parameters_with_threads(
         problem,
         &options.parameter,
         folds,
-        given(options.c),
-        given(options.p),
+        options.c,
+        options.p,
         options.threads,
     )?;
     if options.json {
@@ -429,13 +634,6 @@ fn search(
         )?;
         return Ok(());
     }
-    writeln!(
-        out,
-        "Doing parameter search with {folds}-fold cross validation."
-    )?;
-    if !options.quiet {
-        out.write_all(search_steps(&best).as_bytes())?;
-    }
     let c = general(best.c, 6);
     if let Some(p) = best.p {
         writeln!(
@@ -452,33 +650,6 @@ fn search(
         )?;
     }
     Ok(())
-}
-
-/// Return the lines that C prints during a search.
-fn search_steps(search: &ParameterSearch) -> String {
-    let mut text = String::new();
-    for path in &search.paths {
-        for step in &path.steps {
-            let exponent = step.c.ln() / 2.0_f64.ln();
-            // A write to a string does not fail.
-            let _ = match path.p {
-                None => writeln!(
-                    text,
-                    "log2c={exponent:7.2}\trate={}",
-                    general(100.0 * step.score, 6)
-                ),
-                Some(p) => writeln!(
-                    text,
-                    "log2c={exponent:7.2}\tp={p:7.2}\tMean squared error={}",
-                    general(step.score, 6)
-                ),
-            };
-        }
-        if path.reached_largest_c {
-            text.push_str("WARNING: maximum C reached.\n");
-        }
-    }
-    text
 }
 
 fn report_folds(
@@ -523,45 +694,57 @@ fn predict_command(
 ) -> Result<(), Stop> {
     let mut options = Options { rest: arguments };
     let (mut probability, mut quiet, mut json) = (false, false, false);
-    while let Some(option) = options.next()? {
-        match option {
-            "-b" => {
-                probability = match options.value::<u8>(option)? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(Stop::Usage("Set -b to 0 or 1.".to_owned())),
-                }
-            }
-            "-q" => quiet = true,
-            "-h" | "--help" => return Err(Stop::Help),
-            "--version" => return Err(Stop::Version),
-            "--json" => json = true,
-            _ => return Err(unknown(option)),
+    while let Some(option) = options.next() {
+        match option.to_str() {
+            Some("-h" | "--help") => return Err(Stop::Help),
+            Some("--version") => return Err(Stop::Version),
+            Some("--json") => json = true,
+            _ => match letter(option) {
+                b'b' => probability = options.whole(option)? != 0,
+                b'q' => quiet = true,
+                _ => return Err(unknown(option)),
+            },
         }
     }
-    let [data, model, output] = options.rest else {
-        return Err(Stop::Usage(
-            "Name the test file, the model file and the output file after the options.".to_owned(),
-        ));
+    if options.rest.is_empty() {
+        return Err(Stop::CUsage(None));
+    }
+    // C ignores words after the output file.
+    let data = options.rest.first().ok_or(Stop::CUsage(None))?;
+    // C opens the files in this order, so a missing model leaves an empty output.
+    let not_read = |source| {
+        let action = "read the data file";
+        data_error(data, Error::File { action, source })
     };
-    let model = Model::load(model)?;
-    let problem = model.read_libsvm(data)?;
+    let not_written = |source| Error::File {
+        action: "write the output file",
+        source,
+    };
+    let input = File::open(data).map_err(not_read)?;
+    let [_, model_path, output, ..] = options.rest else {
+        return Err(Stop::AsC("missing model or output file".to_owned()));
+    };
+    let file = File::create(output).map_err(|_| Stop::AsC(cannot_open("output", output)))?;
+    let model = Model::load(model_path).map_err(|error| {
+        let line = model_error_line(Path::new(model_path), &error).unwrap_or_default();
+        Stop::AsC(format!("{line}{}", cannot_open("model", model_path)))
+    })?;
+    if probability && !model.parameter.solver_type.has_probability() {
+        return Err(Stop::AsC(
+            "probability output is only supported for logistic regression".to_owned(),
+        ));
+    }
+    let (problem, stop) = model.read_until_error(input)?;
     let predictions = model.predict(&problem)?;
     let probabilities = if probability {
         Some(model.predict_probability(&problem)?)
     } else {
         None
     };
-    write_predictions(
-        Path::new(output),
-        &model,
-        &predictions,
-        probabilities.as_deref(),
-    )
-    .map_err(|source| Error::File {
-        action: "write the output file",
-        source,
-    })?;
+    write_predictions(file, &model, &predictions, probabilities.as_deref()).map_err(not_written)?;
+    if let Some(error) = stop {
+        return Err(data_error(data, error));
+    }
     if quiet && !json {
         return Ok(());
     }
@@ -593,12 +776,12 @@ fn predict_command(
 }
 
 fn write_predictions(
-    path: &Path,
+    file: File,
     model: &Model,
     predictions: &[f64],
     probabilities: Option<&[Vec<f64>]>,
 ) -> io::Result<()> {
-    let mut file = BufWriter::new(File::create(path)?);
+    let mut file = BufWriter::new(file);
     if let Some(rows) = probabilities {
         write!(file, "labels")?;
         for label in model.labels.iter().flatten() {

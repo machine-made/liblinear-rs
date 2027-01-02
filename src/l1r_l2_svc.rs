@@ -10,7 +10,10 @@ use crate::{
     Error, Feature, Parameter,
     columns::Columns,
     l2r_l2_svc::{same_len, shuffle_prefix, swap_at},
+    messages::{Fixed, progress, wanted},
 };
+
+const MAX_ITER: u32 = 1000;
 
 pub(crate) fn shrink(gp: f64, gn: f64, bound: f64, mutated: bool) -> bool {
     // The mutation changes only the first comparison of the source rule.
@@ -19,6 +22,22 @@ pub(crate) fn shrink(gp: f64, gn: f64, bound: f64, mutated: bool) -> bool {
 
 fn free_bias(index: usize, n: usize, regularize_bias: bool) -> bool {
     n > 0 && index == n.saturating_sub(1) && !regularize_bias
+}
+
+/// Return the penalty of the weights and the count of weights that are not zero.
+pub(crate) fn l1_norm(w: &[f64], regularize_bias: bool) -> (f64, usize) {
+    let mut value = 0.0;
+    let mut nonzeros = 0_usize;
+    for &weight in w {
+        if weight != 0.0 {
+            value += weight.abs();
+            nonzeros = nonzeros.saturating_add(1);
+        }
+    }
+    if !regularize_bias {
+        value -= w.last().map_or(0.0, |weight| weight.abs());
+    }
+    (value, nonzeros)
 }
 
 #[expect(
@@ -120,7 +139,8 @@ pub(crate) fn solve(
     let mut gmax_old = f64::INFINITY;
     let mut gnorm1_init = -1.0;
     let mut loss_old = 0.0;
-    for iter in 0..1000 {
+    let mut iter = 0_u32;
+    while iter < MAX_ITER {
         let mut gmax_new = 0.0;
         let mut gnorm1_new = 0.0;
         shuffle_prefix(&mut index, active_size, random)?;
@@ -223,6 +243,7 @@ pub(crate) fn solve(
                 }
                 w[j] += d;
                 if !accepted {
+                    progress(format_args!("#"));
                     b.fill(1.0);
                     for (j, &weight) in w.iter().enumerate() {
                         if weight == 0.0 {
@@ -236,16 +257,36 @@ pub(crate) fn solve(
         if iter == 0 {
             gnorm1_init = gnorm1_new;
         }
+        iter = iter.saturating_add(1);
+        if iter % 10 == 0 {
+            progress(format_args!("."));
+        }
         if gnorm1_new <= eps * gnorm1_init {
             if active_size == n {
                 break;
             }
             active_size = n;
+            progress(format_args!("*"));
             gmax_old = f64::INFINITY;
             continue;
         }
         gmax_old = gmax_new;
     }
-    // The source restores its private columns and computes print-only values here.
+    progress(format_args!("\noptimization finished, #iter = {iter}\n"));
+    if iter >= MAX_ITER {
+        progress(format_args!(
+            "\nWARNING: reaching max number of iterations\n"
+        ));
+    }
+    if wanted() {
+        let (mut value, nonzeros) = l1_norm(w, parameter.regularize_bias);
+        for (&b, &cost) in b.iter().zip(c) {
+            if b > 0.0 {
+                value += cost * b * b;
+            }
+        }
+        progress(format_args!("Objective value = {}\n", Fixed(value, 6)));
+        progress(format_args!("#nonzeros/#features = {nonzeros}/{n}\n"));
+    }
     Ok(())
 }

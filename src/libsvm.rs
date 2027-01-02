@@ -18,7 +18,8 @@ use std::{
 
 use crate::{
     Error, Feature, Model, Problem,
-    problem::{finite, next_line, number},
+    cnum::{is_space, strtod, strtol, to_int},
+    problem::{finite, next_line},
 };
 
 /// Read a LIBSVM data file.
@@ -30,9 +31,10 @@ use crate::{
 ///
 /// # Errors
 ///
-/// Returns an error if the file cannot be read or has no feature.
-/// Returns an error with the line number for an empty line, a label or a value
-/// that is not a finite number, or an index that does not increase from 1.
+/// Returns an error if the file cannot be read.
+/// Returns an error with the line number for an empty line, a label or value
+/// that C cannot read, or an index that does not increase from 1. As in C,
+/// labels and values may be NaN or infinite.
 ///
 /// ```
 /// let path = std::env::temp_dir().join("liblinear_doc_libsvm.txt");
@@ -43,7 +45,7 @@ use crate::{
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn read_libsvm(path: impl AsRef<Path>, bias: f64) -> Result<Problem, Error> {
-    let (labels, rows) = read(open(path.as_ref())?)?;
+    let (labels, rows) = read(open(path.as_ref())?).complete()?;
     Problem::new(labels, rows, bias)
 }
 
@@ -58,7 +60,7 @@ pub fn read_libsvm(path: impl AsRef<Path>, bias: f64) -> Result<Problem, Error> 
 /// assert!(error.to_string().starts_with("Line 1:"));
 /// ```
 pub fn parse_libsvm(text: &str, bias: f64) -> Result<Problem, Error> {
-    let (labels, rows) = read(text.as_bytes())?;
+    let (labels, rows) = read(text.as_bytes()).complete()?;
     Problem::new(labels, rows, bias)
 }
 
@@ -83,7 +85,7 @@ impl Model {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn read_libsvm(&self, path: impl AsRef<Path>) -> Result<Problem, Error> {
-        let (labels, rows) = read(open(path.as_ref())?)?;
+        let (labels, rows) = read(open(path.as_ref())?).complete()?;
         self.fit_rows(labels, rows)
     }
 
@@ -101,8 +103,14 @@ impl Model {
     /// # Ok::<(), liblinear::Error>(())
     /// ```
     pub fn parse_libsvm(&self, text: &str) -> Result<Problem, Error> {
-        let (labels, rows) = read(text.as_bytes())?;
+        let (labels, rows) = read(text.as_bytes()).complete()?;
         self.fit_rows(labels, rows)
+    }
+
+    /// Read the rows up to the first error, as C `predict` scores them.
+    pub(crate) fn read_until_error(&self, file: File) -> Result<(Problem, Option<Error>), Error> {
+        let Read { labels, rows, stop } = read(BufReader::new(file));
+        Ok((self.fit_rows(labels, rows)?, stop))
     }
 
     fn fit_rows(&self, labels: Vec<f64>, mut rows: Vec<Vec<Feature>>) -> Result<Problem, Error> {
@@ -140,51 +148,149 @@ pub(crate) fn read_row_weights(path: &Path) -> Result<Vec<f64>, Error> {
     Ok(weights)
 }
 
-type Rows = (Vec<f64>, Vec<Vec<Feature>>);
-
-fn read(mut input: impl BufRead) -> Result<Rows, Error> {
-    let mut labels = Vec::new();
-    let mut rows = Vec::new();
-    let mut text = String::new();
-    while input.read_line(&mut text).map_err(unreadable)? != 0 {
-        let (label, row) = read_line(&text, next_line(labels.len())?)?;
-        labels.push(label);
-        rows.push(row);
-        text.clear();
-    }
-    if rows.is_empty() {
-        return Err(Error::input(0, "Add at least one data row."));
-    }
-    Ok((labels, rows))
+/// The rows of a file and the error that ended the reading, if any.
+pub(crate) struct Read {
+    pub(crate) labels: Vec<f64>,
+    pub(crate) rows: Vec<Vec<Feature>>,
+    pub(crate) stop: Option<Error>,
 }
 
-fn read_line(text: &str, line: usize) -> Result<(f64, Vec<Feature>), Error> {
-    let mut fields = text.split_ascii_whitespace();
-    let Some(label) = fields.next() else {
+impl Read {
+    fn complete(self) -> Result<(Vec<f64>, Vec<Vec<Feature>>), Error> {
+        self.stop.map_or(Ok((self.labels, self.rows)), Err)
+    }
+}
+
+fn read(mut input: impl BufRead) -> Read {
+    let mut read = Read {
+        labels: Vec::new(),
+        rows: Vec::new(),
+        stop: None,
+    };
+    let mut text = Vec::new();
+    let mut read_all = || -> Result<(), Error> {
+        while input.read_until(b'\n', &mut text).map_err(unreadable)? != 0 {
+            let (label, row) = read_line(&text, next_line(read.labels.len())?)?;
+            read.labels.push(label);
+            read.rows.push(row);
+            text.clear();
+        }
+        Ok(())
+    };
+    let result = read_all();
+    read.stop = result.err();
+    read
+}
+
+/// C `strtok` on one line: the next word that ends at one of `ends`.
+struct Words<'a> {
+    text: &'a [u8],
+}
+
+impl<'a> Words<'a> {
+    fn next(&mut self, ends: &[u8]) -> Option<&'a [u8]> {
+        let is_end = |byte: &u8| ends.contains(byte);
+        let start = self.text.iter().position(|byte| !is_end(byte))?;
+        let text = self.text.get(start..)?;
+        let length = text.iter().position(is_end).unwrap_or(text.len());
+        let (word, rest) = text.split_at_checked(length)?;
+        self.text = rest.get(1..).unwrap_or_default();
+        Some(word)
+    }
+}
+
+/// Read one line by the rules of C `train` and `predict`.
+///
+/// C takes the text up to the next colon as an index and the text after it, up
+/// to a space or a tab, as a value. So it ignores words after the last pair.
+fn read_line(text: &[u8], line: usize) -> Result<(f64, Vec<Feature>), Error> {
+    if text.contains(&0) {
+        return Err(Error::input(line, "Remove the zero byte from the line."));
+    }
+    let mut words = Words { text };
+    let Some(word) = words.next(b" \t\n") else {
         return Err(Error::input(line, "Remove the empty line."));
     };
-    let label = finite(label, line)
-        .map_err(|_| Error::input(line, "Set the row label to a finite number."))?;
+    let label = strtod(word);
+    if label.length == 0 || label.length != word.len() {
+        return Err(Error::input(line, "Set the row label to a number."));
+    }
     let mut row = Vec::new();
     let mut previous = 0;
-    for field in fields {
-        let Some((index, value)) = field.split_once(':') else {
+    while let (Some(index), Some(value)) = (words.next(b":"), words.next(b" \t")) {
+        let found = strtol(index);
+        if found.length == 0 || found.length != index.len() || found.out_of_range {
             return Err(Error::input(line, "Write each feature as index:value."));
-        };
-        let index: usize = number(index, line)?;
-        // One index stays free for the bias.
-        if index <= previous || index >= i32::MAX as usize {
+        }
+        // C keeps the low 32 bits of the index.
+        let index = usize::try_from(to_int(found.value)).unwrap_or(0);
+        if index <= previous {
             return Err(Error::input(
                 line,
-                "Use feature indices from 1 to 2147483646 in increasing order.",
+                "Use feature indices from 1 to 2147483647 in increasing order.",
             ));
         }
         previous = index;
+        let found = strtod(value);
+        if found.length == 0 || value.get(found.length).is_some_and(|&byte| !is_space(byte)) {
+            return Err(Error::input(line, "Replace the value with a valid number."));
+        }
+        if found.out_of_range {
+            return Err(Error::input(
+                line,
+                "The value is too large or too small for a number. Scale the feature.",
+            ));
+        }
         row.push(Feature {
             index,
-            value: finite(value, line)?,
+            value: found.value,
         });
     }
     row.shrink_to_fit();
-    Ok((label, row))
+    Ok((label.value, row))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_line;
+
+    #[test]
+    #[expect(clippy::unwrap_used, reason = "The test reads its own lines")]
+    fn a_line_has_the_rules_of_strtok() {
+        let row = |text: &str| -> Vec<(usize, f64)> {
+            let (_, row) = read_line(text.as_bytes(), 1).unwrap();
+            row.iter().map(|f| (f.index, f.value)).collect()
+        };
+        for same in [
+            "1 1:0.5 3:2",
+            "1 1:0.5 3:2 \n",
+            "  1\t1:0x1p-1\t 3:2\r\n",
+            "1 1:0.5 3:2 and more words\n",
+            "1 1: 0.5 ::3:2 :\n",
+            "1 1:0.5 4294967299:2\n",
+            "1 +1:5e-1 03:2\rwords",
+        ] {
+            assert_eq!(row(same), [(1, 0.5), (3, 2.0)], "{same:?}");
+        }
+        assert_eq!(row("1 words"), []);
+        for wrong in [
+            "",
+            " \t\n",
+            "a 1:1",
+            "1\r\n",
+            "1 1:\n",
+            "1 1 :2",
+            "1 x 1:2",
+            "1 1:2:3",
+            "1 1:2x",
+            "1 2:1 2:1",
+            "1 0:1",
+            "1 1:1e999",
+            "1 1:1e-310",
+            "1 99999999999999999999:1",
+            "1 1:\0",
+        ] {
+            assert!(read_line(wrong.as_bytes(), 1).is_err(), "{wrong:?}");
+        }
+    }
 }

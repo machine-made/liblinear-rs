@@ -26,7 +26,7 @@
 //! ## Error model
 //!
 //! `Error` names the failed check and the correction.
-//! The library does not print.
+//! The library sends progress and warnings to `set_message_handler`, when set.
 //! An empty problem returns an error and has no numeric result.
 //!
 //! ## Determinism class
@@ -48,7 +48,7 @@
 //! The solver checks measure that match only on the saved cases.
 //! Bit equality on those cases does not prove other inputs.
 //! The exp and log table does not prove another C library.
-//! Nonfinite inputs have no solver result.
+//! Nonfinite inputs can produce nonfinite results as in C.
 //! Nu of 1 has no finite one-class parity result.
 //! A NaN from the extra BLAS checks can change its sign or payload.
 //! These checks do not prove a speed claim.
@@ -83,6 +83,7 @@ pub(crate) mod blas;
 pub mod calibration;
 #[doc(hidden)]
 pub mod cli;
+mod cnum;
 mod columns;
 mod dual_l1l2_svc;
 mod dual_lr;
@@ -96,6 +97,7 @@ mod l2r_l2_svr;
 mod l2r_lr;
 pub mod libsvm;
 mod mcsvm_cs;
+mod messages;
 pub mod model;
 mod model_file;
 mod oneclass_svm;
@@ -110,6 +112,7 @@ mod tron;
 pub use calibration::{Calibration, calibrate};
 pub use error::Error;
 pub use libsvm::{parse_libsvm, read_libsvm};
+pub use messages::{Message, MessageHandler, set_message_handler};
 pub use model::Model;
 pub use params::{Parameter, SolverType};
 pub use problem::{Feature, Problem, read_problem};

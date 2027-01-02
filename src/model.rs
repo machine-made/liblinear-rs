@@ -340,7 +340,8 @@ impl Model {
         rows: impl ExactSizeIterator<Item = &'a [Feature]>,
     ) -> Result<Vec<f64>, Error> {
         let kind = self.parameter.solver_type;
-        if self.labels.is_none() && !kind.is_regression() && kind != SolverType::OneclassSvm {
+        let without_labels = kind.is_regression() || kind == SolverType::OneclassSvm;
+        if self.labels.is_none() && !(without_labels && self.nr_class == 2) {
             return Err(Error::MissingLabels);
         }
         let mut predictions = Vec::with_capacity(rows.len());
@@ -363,11 +364,13 @@ impl Model {
     )]
     fn prediction(&self, values: &[f64]) -> Result<f64, Error> {
         let mut best_score = first_score(values)?;
-        if self.parameter.solver_type.is_regression() {
-            return Ok(best_score);
-        }
-        if self.parameter.solver_type == SolverType::OneclassSvm {
-            return Ok(if best_score > 0.0 { 1.0 } else { -1.0 });
+        if self.nr_class == 2 {
+            if self.parameter.solver_type.is_regression() {
+                return Ok(best_score);
+            }
+            if self.parameter.solver_type == SolverType::OneclassSvm {
+                return Ok(if best_score > 0.0 { 1.0 } else { -1.0 });
+            }
         }
         let labels = self.labels.as_ref().ok_or(Error::MissingLabels)?;
         let class = if self.nr_class == 2 {
@@ -392,14 +395,11 @@ impl Model {
     /// Only the logistic regression solvers 0, 6 and 7 give probabilities.
     /// Unless the model has two classes, the values are the scaled
     /// one-class-against-rest probabilities, as in C `predict_probability`. If all
-    /// of them are too small for a number, C returns NaN. This method returns
-    /// their true ratios.
+    /// of them are too small for a number, the results are NaN as in C.
     ///
     /// # Errors
     ///
     /// Returns an error for a model of another solver.
-    /// Returns an error if a model with one label, or with more than two, gives
-    /// minus infinity for all scores of a row, because the ratios are then unknown.
     /// Returns the same row errors as [`Model::decision_values`].
     ///
     /// ```
@@ -417,11 +417,6 @@ impl Model {
         }
         let mut result = self.decision_values(problem)?;
         for values in &mut result {
-            let scores = if self.nr_class == 2 {
-                Vec::new()
-            } else {
-                values.clone()
-            };
             for value in values.iter_mut() {
                 *value = 1.0 / (1.0 + (-*value).exp());
             }
@@ -429,22 +424,7 @@ impl Model {
                 let first = first_score(values)?;
                 values.push(1.0 - first);
             } else {
-                let mut sum = add_up(values);
-                if sum == 0.0 {
-                    // Far below zero, the logistic function is the exponential.
-                    // The largest score as unit keeps one value at 1.
-                    let largest = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                    if largest == f64::NEG_INFINITY {
-                        return Err(Error::input(
-                            0,
-                            "All scores of a row are minus infinity. Scale the features or the weights.",
-                        ));
-                    }
-                    for (value, score) in values.iter_mut().zip(&scores) {
-                        *value = (score - largest).exp();
-                    }
-                    sum = add_up(values);
-                }
+                let sum = add_up(values);
                 for value in values {
                     *value /= sum;
                 }

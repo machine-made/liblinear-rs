@@ -9,9 +9,13 @@
 use crate::{
     Error, Feature, Parameter,
     columns::Columns,
-    l1r_l2_svc::shrink,
+    l1r_l2_svc::{l1_norm, shrink},
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, swap_at},
+    messages::{Fixed, progress, wanted},
 };
+
+const MAX_NEWTON_ITER: u32 = 100;
+const MAX_ITER: usize = 1000;
 
 #[expect(
     clippy::float_cmp,
@@ -108,7 +112,8 @@ pub(crate) fn solve(
         *tau_i = cost * tau_tmp;
         *d_i = cost * *slot * tau_tmp * tau_tmp;
     }
-    for newton_iter in 0..100 {
+    let mut newton_iter = 0_u32;
+    while newton_iter < MAX_NEWTON_ITER {
         let mut gmax_new = 0.0;
         let mut gnorm1_new = 0.0;
         let mut active_size = n;
@@ -172,7 +177,7 @@ pub(crate) fn solve(
         let mut qp_gmax_old = f64::INFINITY;
         let mut qp_active_size = active_size;
         xtd.fill(0.0);
-        while iter < 1000 {
+        while iter < MAX_ITER {
             let mut qp_gmax_new = 0.0;
             let mut qp_gnorm1_new = 0.0;
             shuffle_prefix(&mut index, qp_active_size, random)?;
@@ -258,6 +263,11 @@ pub(crate) fn solve(
                 continue;
             }
             qp_gmax_old = qp_gmax_new;
+        }
+        if iter >= MAX_ITER {
+            progress(format_args!(
+                "WARNING: reaching max number of inner iterations\n"
+            ));
         }
         let mut delta = 0.0;
         let mut w_norm_new = 0.0;
@@ -348,8 +358,28 @@ pub(crate) fn solve(
         if iter == 1 {
             inner_eps *= 0.25;
         }
+        newton_iter = newton_iter.saturating_add(1);
         gmax_old = gmax_new;
+        progress(format_args!("iter {newton_iter:3}  #CD cycles {iter}\n"));
     }
-    // The final objective and support count only feed the source print callback.
+    progress(format_args!("=========================\n"));
+    progress(format_args!(
+        "optimization finished, #iter = {newton_iter}\n"
+    ));
+    if newton_iter >= MAX_NEWTON_ITER {
+        progress(format_args!("WARNING: reaching max number of iterations\n"));
+    }
+    if wanted() {
+        let (mut value, nonzeros) = l1_norm(w, parameter.regularize_bias);
+        for ((&label, &cost), &exp_wtx) in y.iter().zip(c).zip(&exp_wtx) {
+            value += if label > 0.0 {
+                cost * (1.0 + 1.0 / exp_wtx).ln()
+            } else {
+                cost * (1.0 + exp_wtx).ln()
+            };
+        }
+        progress(format_args!("Objective value = {}\n", Fixed(value, 6)));
+        progress(format_args!("#nonzeros/#features = {nonzeros}/{n}\n"));
+    }
     Ok(())
 }

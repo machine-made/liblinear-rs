@@ -20,7 +20,7 @@ use std::num::NonZeroUsize;
 
 use crate::{
     Error, Model, Parameter, Problem, SolverType,
-    parallel::in_order,
+    messages::jobs_in_order,
     rand::GlibcRand,
     select::{Fold, random_order},
     train::{group_classes, validate, whole},
@@ -264,7 +264,7 @@ pub fn calibrate(
     let dealt = spread(&classes, folds)?;
     let shared = labels.len() == 2 && solver != SolverType::McsvmCs;
     let columns = if shared { 1 } else { labels.len() };
-    let scores = in_order(threads, folds, |fold| {
+    let scores = jobs_in_order(threads, folds, |fold| {
         let part = |inside: bool| -> Vec<usize> {
             let part = dealt.iter().filter(|place| (place.fold == fold) == inside);
             part.map(|place| place.row).collect()

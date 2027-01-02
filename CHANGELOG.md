@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Matched the C commands' progress and warning output, numeric parsing, file opening order, and handling of NaN and infinity. The library exposes `set_message_handler` for progress and warnings
 - Fixed a panic in `Model::decision_values` and `Model::predict`. It came from a hand-made model without features. Its class count did not fit in memory. Both functions return an error now, or an empty list if the data has no rows. Version 0.1.0 has this fault. Models from `train` or from a file cannot reach it
 - Raised the minimum Rust version from 1.88 to 1.101. The crate supports only the latest stable Rust from now on, and the minimum rises with each new stable release. Cargo refuses to build this version with an older Rust. Version 0.1.0 still builds with Rust 1.88
 

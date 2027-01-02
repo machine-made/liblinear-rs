@@ -11,6 +11,7 @@ use crate::{
     l2r_l2_svc::{
         at, at_mut, load_early, same_len, shuffle_prefix, sparse_axpy, sparse_dot, swap_at,
     },
+    messages::{Fixed, progress, wanted},
 };
 
 /// What one step reads and writes for a row. The values move with the row in
@@ -50,26 +51,23 @@ pub(crate) fn solve(
         }
     };
     let shared = limits(parameter.c);
-    // Each beta starts at 0, so w does too.
+    // Each beta starts at 0. C still adds 0 * feature to w, which turns NaN or inf into NaN.
     w.fill(0.0);
-    let mut states: Vec<_> = rows
-        .iter()
-        .zip(y)
-        .enumerate()
-        .map(|(number, (row, &y))| {
-            let mut qd = 0.0;
-            for feature in *row {
-                qd += feature.value * feature.value;
-            }
-            State {
-                row,
-                y,
-                qd,
-                beta: 0.0,
-                number,
-            }
-        })
-        .collect();
+    let mut states = Vec::with_capacity(l);
+    for (number, (row, &y)) in rows.iter().zip(y).enumerate() {
+        let mut qd = 0.0;
+        for feature in *row {
+            qd += feature.value * feature.value;
+        }
+        sparse_axpy(0.0, row, w);
+        states.push(State {
+            row,
+            y,
+            qd,
+            beta: 0.0,
+            number,
+        });
+    }
     let mut active_size = l;
     let mut gmax_old = f64::INFINITY;
     let mut gnorm1_init = -1.0;
@@ -165,16 +163,41 @@ pub(crate) fn solve(
             gnorm1_init = gnorm1_new;
         }
         iter = iter.checked_add(1).ok_or_else(Error::overflow)?;
+        if iter % 10 == 0 {
+            progress(format_args!("."));
+        }
         if gnorm1_new <= parameter.eps * gnorm1_init {
             if active_size == l {
                 break;
             }
             active_size = l;
+            progress(format_args!("*"));
             gmax_old = f64::INFINITY;
             continue;
         }
         gmax_old = gmax_new;
     }
-    // Objective sums and support counts only feed the source print callback.
+    if wanted() {
+        // The sum depends on the order of the rows.
+        states.sort_unstable_by_key(|state| state.number);
+        let mut value = 0.0;
+        for weight in &*w {
+            value += weight * weight;
+        }
+        value *= 0.5;
+        let mut support = 0_usize;
+        for state in &states {
+            let lambda = match row_costs {
+                Some(costs) => limits(*at(costs, state.number)?).0,
+                None => shared.0,
+            };
+            let beta = state.beta;
+            value += p * beta.abs() - state.y * beta + 0.5 * lambda * beta * beta;
+            support = support.saturating_add(usize::from(beta != 0.0));
+        }
+        progress(format_args!("\noptimization finished, #iter = {iter}\n"));
+        progress(format_args!("Objective value = {}\n", Fixed(value, 6)));
+        progress(format_args!("nSV = {support}\n"));
+    }
     Ok(iter)
 }

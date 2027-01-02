@@ -9,8 +9,11 @@
 use crate::{
     Error, Feature, Parameter,
     l2r_l2_svc::{at, at_mut, same_len, shuffle_prefix, swap_at},
+    messages::{Fixed, progress, wanted},
 };
 use std::{cmp::Ordering, ops::Range};
+
+const MAX_ITER: u32 = 100_000;
 
 pub(crate) fn sort(values: &mut [f64]) {
     values.sort_by(|a, b| {
@@ -87,6 +90,13 @@ fn solve_sub_problem(
     let mut d = b.to_vec();
     if yi < d.len() {
         *at_mut(&mut d, yi)? += a * c;
+    }
+    if d.iter().any(|value| value.is_nan()) {
+        // C passes these values to qsort, which needs an order.
+        return Err(Error::input(
+            0,
+            "The scores of solver 4 are not numbers. Use finite feature values, C and class weights closer to 1.",
+        ));
     }
     sorter(&mut d);
     let first = d.first().copied().ok_or_else(|| Error::index(0, d.len()))?;
@@ -194,7 +204,8 @@ pub(crate) fn solve(
             *qd_i += feature.value * feature.value;
         }
     }
-    for _ in 0..100_000 {
+    let mut iter = 0_u32;
+    while iter < MAX_ITER {
         let mut stopping = f64::NEG_INFINITY;
         shuffle_prefix(&mut index, active_size, random)?;
         let mut s = 0;
@@ -348,12 +359,17 @@ pub(crate) fn solve(
             }
             s = s.checked_add(1).ok_or_else(Error::overflow)?;
         }
+        iter = iter.saturating_add(1);
+        if iter % 10 == 0 {
+            progress(format_args!("."));
+        }
         if stopping < eps_shrink {
             if stopping < parameter.eps && start_from_all {
                 break;
             }
             active_size = l;
             active_size_i.fill(k);
+            progress(format_args!("*"));
             let half = eps_shrink / 2.0;
             eps_shrink = if half > parameter.eps {
                 half
@@ -365,7 +381,29 @@ pub(crate) fn solve(
             start_from_all = false;
         }
     }
-    // The final objective and support count only feed the C print callback.
+    progress(format_args!("\noptimization finished, #iter = {iter}\n"));
+    if iter >= MAX_ITER {
+        progress(format_args!(
+            "\nWARNING: reaching max number of iterations\n"
+        ));
+    }
+    if wanted() {
+        let mut value = 0.0;
+        for weight in &*w {
+            value += weight * weight;
+        }
+        value *= 0.5;
+        let mut support = 0_usize;
+        for &alpha in &alpha {
+            value += alpha;
+            support = support.saturating_add(usize::from(alpha.abs() > 0.0));
+        }
+        for (row, &class) in alpha.chunks(k.max(1)).zip(y) {
+            value -= at(row, class)?;
+        }
+        progress(format_args!("Objective value = {}\n", Fixed(value, 6)));
+        progress(format_args!("nSV = {support}\n"));
+    }
     Ok(())
 }
 

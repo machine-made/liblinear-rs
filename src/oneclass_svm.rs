@@ -9,10 +9,26 @@
 use crate::{
     Error, Feature, Parameter,
     l2r_l2_svc::{at, at_mut, sparse_axpy, sparse_dot, swap_at},
+    messages::{Fixed, progress, wanted},
 };
 use std::cmp::Ordering;
 
 type Node = (usize, f64);
+
+const MAX_ITER: usize = 1000;
+
+/// C `qsort` of the chosen pairs.
+fn sort(nodes: &mut [Node]) -> Result<(), Error> {
+    if nodes.len() > 1 && nodes.iter().any(|node| node.1.is_nan()) {
+        // qsort needs an order, so C has no defined result here.
+        return Err(Error::input(
+            0,
+            "The scores of solver 21 are not numbers. Use finite feature values of a smaller size.",
+        ));
+    }
+    nodes.sort_by(compare);
+    Ok(())
+}
 
 #[expect(
     clippy::float_cmp,
@@ -118,7 +134,15 @@ pub(crate) fn solve(
 ) -> Result<f64, Error> {
     let l = rows.len();
     let count = f64::from(u32::try_from(l).map_err(|_| Error::Count { count: l })?);
-    let n = (parameter.nu * count) as usize;
+    let ones = parameter.nu * count;
+    // C writes outside its memory for other values.
+    if !(ones > -2.0 && ones < count + 1.0) {
+        return Err(Error::input(
+            0,
+            "Set nu to a number greater than zero and at most 1.",
+        ));
+    }
+    let n = ones as usize;
     let mut alpha = vec![0.0; l];
     let alpha_len = alpha.len();
     alpha
@@ -127,7 +151,8 @@ pub(crate) fn solve(
         .fill(1.0);
     if n < l {
         let fitted = f64::from(u32::try_from(n).map_err(|_| Error::Count { count: n })?);
-        *at_mut(&mut alpha, n)? = parameter.nu * count - fitted;
+        // For -1 and less, the C loop after this one sets the entry to 0.
+        *at_mut(&mut alpha, n)? = if ones > -1.0 { ones - fitted } else { 0.0 };
     }
     let mut qd = vec![0.0; l];
     let mut g = vec![0.0; l];
@@ -141,7 +166,7 @@ pub(crate) fn solve(
         sparse_axpy(alpha_i, row, w);
     }
     let mut iter = 0usize;
-    while iter < 1000 {
+    while iter < MAX_ITER {
         let mut neg_gmax = f64::NEG_INFINITY;
         let mut neg_gmin = f64::INFINITY;
         let active = index
@@ -164,6 +189,7 @@ pub(crate) fn solve(
                 break;
             }
             active_size = l;
+            progress(format_args!("*"));
             continue;
         }
         let mut s = 0;
@@ -201,14 +227,16 @@ pub(crate) fn solve(
         let start = up.len().checked_sub(inner).ok_or_else(Error::overflow)?;
         quick_select(&mut up, start, random)?;
         let up_len = up.len();
-        up.get_mut(start..)
-            .ok_or_else(|| Error::range(start, up_len))?
-            .sort_by(compare);
+        sort(
+            up.get_mut(start..)
+                .ok_or_else(|| Error::range(start, up_len))?,
+        )?;
         quick_select(&mut low, inner, random)?;
         let low_len = low.len();
-        low.get_mut(..inner)
-            .ok_or_else(|| Error::range(inner, low_len))?
-            .sort_by(compare);
+        sort(
+            low.get_mut(..inner)
+                .ok_or_else(|| Error::range(inner, low_len))?,
+        )?;
         for s in 0..inner {
             let pos = up
                 .len()
@@ -269,8 +297,28 @@ pub(crate) fn solve(
             sparse_axpy(-delta, row_j, w);
         }
         iter = iter.checked_add(1).ok_or_else(Error::overflow)?;
+        if iter % 10 == 0 {
+            progress(format_args!("."));
+        }
     }
-    // The objective and support count only feed the C print callback.
+    progress(format_args!("\noptimization finished, #iter = {iter}\n"));
+    if iter >= MAX_ITER {
+        progress(format_args!(
+            "\nWARNING: reaching max number of iterations\n\n"
+        ));
+    }
+    if wanted() {
+        let mut value = 0.0;
+        for weight in &*w {
+            value += weight * weight;
+        }
+        let support = alpha.iter().filter(|&&alpha| alpha > 0.0).count();
+        progress(format_args!(
+            "Objective value = {}\n",
+            Fixed(value / 2.0, 6)
+        ));
+        progress(format_args!("nSV = {support}\n"));
+    }
     let mut nr_free = 0.0;
     let mut ub = f64::INFINITY;
     let mut lb = f64::NEG_INFINITY;
@@ -291,5 +339,6 @@ pub(crate) fn solve(
     } else {
         (ub + lb) / 2.0
     };
+    progress(format_args!("rho = {}\n", Fixed(rho, 6)));
     Ok(if mutated { rho + 1.0 } else { rho })
 }

@@ -227,20 +227,18 @@ fn oneclass_parameter_rules_and_ignored_labels() {
     assert_eq!(changed, baseline);
     let source = train_with_oneclass_rho(&problem, &parameter, false).unwrap();
     assert_eq!(run_json(&source), run_json(&model));
+    // With one row, C's integer cast stays within the alpha array for these
+    // values, even though they lie outside the usual parameter range.
     for nu in [-0.1, 0.0, 1.01] {
         parameter.nu = nu;
-        assert_eq!(
-            train(&problem, &parameter).unwrap_err().to_string(),
-            "Set nu to a number greater than zero and at most 1."
-        );
+        assert!(train(&problem, &parameter).is_ok(), "nu = {nu}");
     }
     for nu in [f64::NAN, f64::INFINITY] {
         parameter.nu = nu;
-        assert!(
-            train(&problem, &parameter)
-                .unwrap_err()
-                .to_string()
-                .contains("finite bias, p and nu")
+        // C's cast of these values to the count of bounded rows is undefined.
+        assert_eq!(
+            train(&problem, &parameter).unwrap_err().to_string(),
+            "Set nu to a number greater than zero and at most 1."
         );
     }
     parameter.nu = 1.0;

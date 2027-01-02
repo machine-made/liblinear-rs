@@ -143,7 +143,7 @@ files of the main corpus are in `reference/models`.
 | `check_probability_model`, `check_regression_model` | `SolverType::has_probability`, `SolverType::is_regression` | Through the calls that use them |
 | `check_oneclass_model` | `parameter.solver_type == SolverType::OneclassSvm` | Not needed |
 | `free_model_content`, `free_and_destroy_model`, `destroy_param` | Left out: Rust frees owned values | Not needed |
-| `set_print_string_function` | Left out: the library does not print | Not needed |
+| `set_print_string_function` | `set_message_handler` | Progress and warnings from training |
 | Commands `train`, `predict` | `liblinear-train`, `liblinear-predict` | Model file, prediction file and result lines by bytes, 18 command lines |
 
 `cross_validation` and `find_parameters` start the random stream at seed 1 in
@@ -212,21 +212,13 @@ rows of a class that lies between others, so they hold little to fit.
 
 | Input or output | C | Rust |
 | --- | --- | --- |
-| Data value: text after the last pair, hexadecimal, infinite or NaN | Accepted or ignored | Error with the line number |
-| Data value so small that `strtod` reports a range error | Error | Read as the nearest number |
-| Data file with no row or no feature | Undefined, or a model without use | Error |
-| Model file: repeated or missing key, extra text, sizes that do not agree | Undefined or ignored | Error |
+| Training data with no row | Undefined | Error |
+| Model file: missing key or sizes that do not agree | Undefined or invalid | Error |
 | Model file: training options | Not set | C defaults of the solver |
 | `cross_validation` with fewer than 2 folds or rows | Undefined | Error |
-| Training that ends with a model weight that is infinite or NaN, as solver 7 with `-c 1e-322` | A model with these weights | Error, also in cross-validation and in the search |
-| `find_parameters`: features so large that the first C is 0 | Trains with C = 0 | Error |
 | `find_parameters`: solver 11, `start_p` given, all targets zero | Undefined cast | Starts at the last of the 20 steps |
 | `find_parameters`: another solver | No result | Error |
-| Commands: option value that is not a number | Read as 0 | Error |
-| Commands: solver progress during `train` | Printed without `-q` | Not printed |
-| Commands: text of warnings and errors | Its own | Other words, on standard error. The search prints "maximum C reached" with its steps on standard output, as C does |
-| `predict_probability`: not two classes, all probabilities too small for a number | NaN in the row | The limit of the ratios, which adds up to 1. An error if all scores are minus infinity |
-| `predict` without data rows | Prints `-nan%` | Error |
+| Commands: text of warnings and errors | Its own | C's wording for C options and file errors; Rust-only options have their own errors |
 
 ## Bounds errors
 
