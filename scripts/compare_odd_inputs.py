@@ -547,6 +547,24 @@ t("model raw key", m="\xff 1\n" + M)
 t("model nul w suffix", m=M.replace("w\n", "w\x00junk\n"))
 t("model nul solver suffix", m=M.replace("L2R_LR", "L2R_LR\x00junk"))
 t("model nul unknown key", m="unknown\x00junk 1\n" + M)
+NUL_LINES = {
+    "missing feature value": "2 2:1\n1 1:\x00\n2 2:1\n",
+    "joined feature": "2 2:1\n1 1:1\x00\n 2:1\n1 1:2\n",
+    "hidden junk": "1 1:1 \x00junk\n2 2:5\n1 1:1\n2 2:1\n",
+    "last line": good + "1 1:1\x00junk",
+    "several in one line": good + "1 1:1\x00junk\x00more\n2 2:1\n",
+    "first byte": good + "\x00junk\n2 2:1\n",
+    "two lines": good + "1 1:1\x00junk\n2 2:1\x00junk\n1 1:2\n",
+    "crlf": good + "1 1:1\x00\r\n2 2:1\r\n",
+}
+for position in (1022, 1024, 2046, 2048):
+    prefix = "1 1:1 "
+    NUL_LINES["long %d" % position] = (
+        good + prefix + " " * (position - len(prefix)) + "\x00junk\n2 2:1\n"
+    )
+for name, data in NUL_LINES.items():
+    t("nul train " + name, text=data)
+    t("nul predict " + name, pt=data)
 # The exit code can't tell a failed request for memory from a crash. So a small library in front of
 # malloc writes to the file MEMORY_LOG when a request fails. It changes no result. A request above
 # 2^46 bytes is left out: it is an error of the program and fails with any limit.

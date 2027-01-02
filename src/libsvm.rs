@@ -12,7 +12,7 @@
 
 use std::{
     fs::File,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Cursor, Seek, SeekFrom},
     path::Path,
 };
 
@@ -45,7 +45,7 @@ use crate::{
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn read_libsvm(path: impl AsRef<Path>, bias: f64) -> Result<Problem, Error> {
-    let (labels, rows) = read(open(path.as_ref())?).complete()?;
+    let (labels, rows) = read_train(open(path.as_ref())?, bias).complete()?;
     Problem::new(labels, rows, bias)
 }
 
@@ -60,7 +60,7 @@ pub fn read_libsvm(path: impl AsRef<Path>, bias: f64) -> Result<Problem, Error> 
 /// assert!(error.to_string().starts_with("Line 1:"));
 /// ```
 pub fn parse_libsvm(text: &str, bias: f64) -> Result<Problem, Error> {
-    let (labels, rows) = read(text.as_bytes()).complete()?;
+    let (labels, rows) = read_train(Cursor::new(text.as_bytes()), bias).complete()?;
     Problem::new(labels, rows, bias)
 }
 
@@ -161,24 +161,185 @@ impl Read {
     }
 }
 
-fn read(mut input: impl BufRead) -> Read {
+fn read(input: impl BufRead) -> Read {
+    read_once(input, 1024).0
+}
+
+fn read_once(input: impl BufRead, max_len: usize) -> (Read, bool) {
     let mut read = Read {
         labels: Vec::new(),
         rows: Vec::new(),
         stop: None,
     };
-    let mut text = Vec::new();
+    let mut lines = CLineReader::new(input, max_len);
     let mut read_all = || -> Result<(), Error> {
-        while input.read_until(b'\n', &mut text).map_err(unreadable)? != 0 {
+        while let Some(text) = lines.next().map_err(unreadable)? {
             let (label, row) = read_line(&text, next_line(read.labels.len())?)?;
             read.labels.push(label);
             read.rows.push(row);
-            text.clear();
         }
         Ok(())
     };
     let result = read_all();
     read.stop = result.err();
+    (read, lines.seen_nul)
+}
+
+/// C's `fgets`/`strlen` loop keeps its buffer size across logical lines. A NUL
+/// hides a newline, so the following piece overwrites the bytes after the NUL.
+struct CLineReader<R> {
+    input: R,
+    pending: Vec<u8>,
+    offset: usize,
+    max_len: usize,
+    seen_nul: bool,
+    pending_has_nul: bool,
+}
+
+impl<R: BufRead> CLineReader<R> {
+    fn new(input: R, max_len: usize) -> Self {
+        Self {
+            input,
+            pending: Vec::new(),
+            offset: 0,
+            max_len,
+            seen_nul: false,
+            pending_has_nul: false,
+        }
+    }
+
+    fn refill(&mut self) -> std::io::Result<bool> {
+        if self.offset < self.pending.len() {
+            return Ok(true);
+        }
+        self.pending.clear();
+        self.offset = 0;
+        if self.input.read_until(b'\n', &mut self.pending)? == 0 {
+            return Ok(false);
+        }
+        self.pending_has_nul = self.pending.contains(&0);
+        self.seen_nul |= self.pending_has_nul;
+        Ok(true)
+    }
+
+    fn next(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        if !self.refill()? {
+            return Ok(None);
+        }
+        // The common path reads one physical line with no copy or byte loop.
+        if self.offset == 0 && !self.pending_has_nul {
+            let text = std::mem::take(&mut self.pending);
+            let no_newline = text.last() != Some(&b'\n');
+            while text.len() >= self.max_len
+                || no_newline && text.len() == self.max_len.saturating_sub(1)
+            {
+                self.max_len = self.max_len.saturating_mul(2);
+            }
+            return Ok(Some(text));
+        }
+        let mut line = Vec::new();
+        loop {
+            if !self.refill()? {
+                return Ok(Some(line));
+            }
+            let available = self.pending.len().saturating_sub(self.offset);
+            let width = self.max_len.saturating_sub(line.len()).saturating_sub(1);
+            let count = available.min(width);
+            let end = self.offset.saturating_add(count);
+            line.extend_from_slice(self.pending.get(self.offset..end).unwrap_or_default());
+            self.offset = end;
+            if let Some(nul) = line.iter().position(|&b| b == 0) {
+                line.truncate(nul);
+            }
+            if line.last() == Some(&b'\n') {
+                return Ok(Some(line));
+            }
+            self.max_len = self.max_len.saturating_mul(2);
+        }
+    }
+}
+
+fn read_train(mut input: impl BufRead + Seek, bias: f64) -> Read {
+    let (normal, has_nul) = read_once(&mut input, 1024);
+    if !has_nul {
+        return normal;
+    }
+    if let Err(source) = input.seek(SeekFrom::Start(0)) {
+        return Read {
+            labels: Vec::new(),
+            rows: Vec::new(),
+            stop: Some(unreadable(source)),
+        };
+    }
+    let mut first = CLineReader::new(&mut input, 1024);
+    let mut rows = 0_usize;
+    let mut elements = 0_usize;
+    let first_pass = || -> Result<(), Error> {
+        while let Some(text) = first.next().map_err(unreadable)? {
+            rows = rows.checked_add(1).ok_or_else(Error::overflow)?;
+            let mut words = text
+                .split(|&b| matches!(b, b' ' | b'\t'))
+                .filter(|word| !word.is_empty());
+            words.next();
+            for word in words {
+                if word.first() == Some(&b'\n') {
+                    break;
+                }
+                elements = elements.checked_add(1).ok_or_else(Error::overflow)?;
+            }
+            elements = elements.checked_add(1).ok_or_else(Error::overflow)?;
+        }
+        Ok(())
+    }();
+    if let Err(error) = first_pass {
+        return Read {
+            labels: Vec::new(),
+            rows: Vec::new(),
+            stop: Some(error),
+        };
+    }
+    let capacity = first.max_len;
+    let allocated = elements.saturating_add(rows);
+    if let Err(source) = input.seek(SeekFrom::Start(0)) {
+        return Read {
+            labels: Vec::new(),
+            rows: Vec::new(),
+            stop: Some(unreadable(source)),
+        };
+    }
+    let mut second = CLineReader::new(input, capacity);
+    let mut read = Read {
+        labels: Vec::new(),
+        rows: Vec::new(),
+        stop: None,
+    };
+    let mut used = 0_usize;
+    for _ in 0..rows {
+        let parsed = (|| -> Result<(f64, Vec<Feature>), Error> {
+            let text = second
+                .next()
+                .map_err(unreadable)?
+                .ok_or_else(Error::overflow)?;
+            let (label, row) = read_line(&text, next_line(read.labels.len())?)?;
+            used = used
+                .saturating_add(row.len())
+                .saturating_add(1_usize.saturating_add(usize::from(bias >= 0.0)));
+            if used > allocated {
+                return Err(Error::overflow());
+            }
+            Ok((label, row))
+        })();
+        match parsed {
+            Ok((label, row)) => {
+                read.labels.push(label);
+                read.rows.push(row);
+            }
+            Err(error) => {
+                read.stop = Some(error);
+                break;
+            }
+        }
+    }
     read
 }
 
@@ -204,8 +365,6 @@ impl<'a> Words<'a> {
 /// C takes the text up to the next colon as an index and the text after it, up
 /// to a space or a tab, as a value. So it ignores words after the last pair.
 fn read_line(text: &[u8], line: usize) -> Result<(f64, Vec<Feature>), Error> {
-    // C reads a whole line, then its string functions stop at the first NUL.
-    let text = text.split(|&byte| byte == 0).next().unwrap_or_default();
     let mut words = Words { text };
     let Some(word) = words.next(b" \t\n") else {
         return Err(Error::input(line, "Remove the empty line."));
@@ -251,13 +410,15 @@ fn read_line(text: &[u8], line: usize) -> Result<(f64, Vec<Feature>), Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::read_line;
+    use super::{CLineReader, read_line};
 
     #[test]
     #[expect(clippy::unwrap_used, reason = "The test reads its own lines")]
     fn a_line_has_the_rules_of_strtok() {
         let row = |text: &str| -> Vec<(usize, f64)> {
-            let (_, row) = read_line(text.as_bytes(), 1).unwrap();
+            let mut lines = CLineReader::new(text.as_bytes(), 1024);
+            let line = lines.next().unwrap().unwrap();
+            let (_, row) = read_line(&line, 1).unwrap();
             row.iter().map(|f| (f.index, f.value)).collect()
         };
         for same in [
