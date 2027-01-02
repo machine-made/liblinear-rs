@@ -477,6 +477,25 @@ fn train_options(arguments: &[OsString]) -> Result<TrainOptions, Stop> {
     Ok(result)
 }
 
+#[expect(
+    clippy::float_cmp,
+    reason = "LIBLINEAR checks whether bias is exactly 1.0"
+)]
+fn unknown_solver_error(parameter: &Parameter, problem: &Problem) -> Stop {
+    let message = if parameter.eps <= 0.0 {
+        "eps <= 0"
+    } else if parameter.c <= 0.0 {
+        "C <= 0"
+    } else if !parameter.regularize_bias && problem.bias != 1.0 {
+        "To not regularize bias, must specify -B 1 along with -R"
+    } else if !parameter.regularize_bias {
+        "-R option supported only for solver L2R_LR, L2R_L2LOSS_SVC, L1R_L2LOSS_SVC, L1R_LR, and L2R_L2LOSS_SVR"
+    } else {
+        "unknown solver type"
+    };
+    Stop::AsC(format!("ERROR: {message}"))
+}
+
 fn train_command(
     arguments: &[OsString],
     out: &mut dyn Write,
@@ -529,18 +548,7 @@ fn train_command(
     let problem = read_libsvm(&options.data, options.bias)
         .map_err(|error| data_error(options.data.as_os_str(), error))?;
     if unknown_solver {
-        let message = if options.parameter.eps <= 0.0 {
-            "eps <= 0"
-        } else if options.parameter.c <= 0.0 {
-            "C <= 0"
-        } else if !options.parameter.regularize_bias && problem.bias != 1.0 {
-            "To not regularize bias, must specify -B 1 along with -R"
-        } else if !options.parameter.regularize_bias {
-            "-R option supported only for solver L2R_LR, L2R_L2LOSS_SVC, L1R_L2LOSS_SVC, L1R_LR, and L2R_L2LOSS_SVR"
-        } else {
-            "unknown solver type"
-        };
-        return Err(Stop::AsC(format!("ERROR: {message}")));
+        return Err(unknown_solver_error(&options.parameter, &problem));
     }
     validate(&problem, &options.parameter).map_err(|error| match &error {
         Error::InvalidInput { line: 0, message } => {
@@ -702,7 +710,7 @@ fn predict_command(
         return Err(Stop::CUsage(None));
     }
     // C ignores words after the output file.
-    let data = &options.rest[0];
+    let data = options.rest.first().ok_or(Stop::CUsage(None))?;
     // C opens the files in this order, so a missing model leaves an empty output.
     let not_read = |source| {
         let action = "read the data file";

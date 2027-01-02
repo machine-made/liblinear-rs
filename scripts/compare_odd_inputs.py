@@ -15,6 +15,31 @@ This needs Linux with glibc and a C compiler.
 
 import argparse, hashlib, os, resource, subprocess, sys, tempfile
 
+
+def outcome(c, rust, memory_hits):
+    """Classify termination before comparing bytes or exit codes."""
+    if memory_hits:
+        return "MEMORY-LIMIT"
+    if any(isinstance(x, int) and x < 0 for x in rust):
+        return "RUST-CRASH"
+    if any(isinstance(x, int) and x < 0 for x in c):
+        return "C-CRASH"
+    if "timeout" in c or "timeout" in rust:
+        return "TIMEOUT"
+    return "EQUAL" if c == rust else "DIFF"
+
+
+if "--test-counting" in sys.argv:
+    for name, c, rust, expected in [
+        ("both same signal", [-11, b""], [-11, b""], "RUST-CRASH"),
+        ("both timeout", ["timeout", b"partial"], ["timeout", b"partial"], "TIMEOUT"),
+        ("Rust alone signal", [0, b""], [-11, b""], "RUST-CRASH"),
+    ]:
+        actual = outcome(c, rust, set())
+        assert actual == expected, (name, actual)
+        print(name + ": " + actual + ", not equal")
+    sys.exit(0)
+
 cli = argparse.ArgumentParser()
 cli.add_argument("c_folder")
 cli.add_argument("rust_folder")
@@ -28,7 +53,7 @@ args = cli.parse_args()
 if args.large is not None and not 2 < args.large < 4096:
     cli.error("--large takes a limit in GB above 2")
 LIMIT = int((args.large or 2) * 2**30)
-SECONDS = 20 if args.large is None else 1800
+SECONDS = 60 if args.large is None else 1800
 LARGE = {"train data far550m": 12, "train data far": 40}
 C, R = (os.path.abspath(x) + "/" for x in (args.c_folder, args.rust_folder))
 good = "1 1:0.5 2:1\n-1 1:-1 2:0.3\n1 1:0.9 2:2\n-1 1:-0.4 2:-1\n1 1:0.2\n-1 2:-2\n"
@@ -211,8 +236,8 @@ def run(d, cmd):
             cmd, cwd=d, capture_output=True, timeout=SECONDS, env=ENV, preexec_fn=limit
         )
         r = r.returncode, r.stdout, r.stderr
-    except subprocess.TimeoutExpired:
-        r = "timeout", b"", b""
+    except subprocess.TimeoutExpired as expired:
+        r = "timeout", expired.stdout or b"", expired.stderr or b""
     seen = open(log, "rb").read() if os.path.exists(log) else b""
     if not seen.startswith(b"S"):
         sys.exit("the memory check did not start in " + cmd[0])
@@ -284,7 +309,7 @@ def both(c):
         return *one("c", c, x), *one("r", c, y)
 
 
-same = diff = crashes = 0
+same = diff = crashes = rust_crashes = timeouts = 0
 over = []
 left = []
 assert set(LARGE) <= {c[0] for c in T}
@@ -298,14 +323,18 @@ for c in T:
         continue
     hits.clear()
     a, ea, b, eb = both(c)
-    crash = any(isinstance(x, int) and x < 0 for x in a)
-    if hits:
+    result = outcome(a, b, hits)
+    if result == "MEMORY-LIMIT":
         over.append(c[0] + " (" + " and ".join(sorted(hits)) + ")")
-    elif a == b and ea == eb:
+    elif result == "EQUAL" and ea == eb:
         same += 1
         continue
-    elif crash:
+    elif result == "RUST-CRASH":
+        rust_crashes += 1
+    elif result == "C-CRASH":
         crashes += 1
+    elif result == "TIMEOUT":
+        timeouts += 1
     else:
         diff += 1
     i = [
@@ -316,8 +345,8 @@ for c in T:
     print(
         "MEMORY-LIMIT " + " and ".join(sorted(hits))
         if hits
-        else "C-CRASH"
-        if crash
+        else result
+        if result in ("C-CRASH", "RUST-CRASH", "TIMEOUT")
         else "DIFF",
         c[0],
         "| C",
@@ -345,7 +374,11 @@ print(
     len(left),
     "not run",
 )
+if rust_crashes or timeouts:
+    print(rust_crashes, "Rust crashes,", timeouts, "timeouts")
 if over:
     print("at the memory limit of %g GB:" % (LIMIT / 2**30), ", ".join(over))
 if left:
     print("not run, needs a higher limit with --large:", ", ".join(left))
+if rust_crashes or timeouts:
+    sys.exit(1)

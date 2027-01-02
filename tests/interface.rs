@@ -27,6 +27,59 @@ use std::{
     process::{Command, ExitCode, Output},
 };
 
+const EXPECTED_C_TRAIN_HELP: &str = "\
+Usage: train [options] training_set_file [model_file]
+options:
+-s type : set type of solver (default 1)
+  for multi-class classification
+        0 -- L2-regularized logistic regression (primal)
+        1 -- L2-regularized L2-loss support vector classification (dual)
+        2 -- L2-regularized L2-loss support vector classification (primal)
+        3 -- L2-regularized L1-loss support vector classification (dual)
+        4 -- support vector classification by Crammer and Singer
+        5 -- L1-regularized L2-loss support vector classification
+        6 -- L1-regularized logistic regression
+        7 -- L2-regularized logistic regression (dual)
+  for regression
+       11 -- L2-regularized L2-loss support vector regression (primal)
+       12 -- L2-regularized L2-loss support vector regression (dual)
+       13 -- L2-regularized L1-loss support vector regression (dual)
+  for outlier detection
+       21 -- one-class support vector machine (dual)
+-c cost : set the parameter C (default 1)
+-p epsilon : set the epsilon in loss function of SVR (default 0.1)
+-n nu : set the parameter nu of one-class SVM (default 0.5)
+-e epsilon : set tolerance of termination criterion
+       -s 0 and 2
+               |f'(w)|_2 <= eps*min(pos,neg)/l*|f'(w0)|_2,
+               where f is the primal function and pos/neg are # of
+               positive/negative data (default 0.01)
+       -s 11
+               |f'(w)|_2 <= eps*|f'(w0)|_2 (default 0.0001)
+       -s 1, 3, 4, 7, and 21
+               Dual maximal violation <= eps; similar to libsvm (default 0.1 except 0.01 for -s 21)
+      -s 5 and 6
+               |f'(w)|_1 <= eps*min(pos,neg)/l*|f'(w0)|_1,
+               where f is the primal function (default 0.01)
+       -s 12 and 13
+               |f'(alpha)|_1 <= eps |f'(alpha0)|,
+               where f is the dual function (default 0.1)
+-B bias : if bias >= 0, instance x becomes [x; bias]; if < 0, no bias term added (default -1)
+-R : not regularize the bias; must with -B 1 to have the bias; DON'T use this unless you know what it is
+       (for -s 0, 2, 5, 6, 11)
+-wi weight: weights adjust the parameter C of different classes (see README for details)
+-v n: n-fold cross validation mode
+-C : find parameters (C for -s 0, 2 and C, p for -s 11)
+-q : quiet mode (no outputs)
+";
+
+const EXPECTED_C_PREDICT_HELP: &str = "\
+Usage: predict [options] test_file model_file output_file
+options:
+-b probability_estimates: whether to output probability estimates, 0 or 1 (default 0); currently for logistic regression only
+-q : quiet mode (no outputs)
+";
+
 fn saved(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("reference/interface")
@@ -332,49 +385,49 @@ fn commands_report_errors_and_json() {
             TRAIN,
             &["-x", "heart_scale"][..],
             "Usage: train",
-            "unknown option: -x",
+            "unknown option: -x\n",
         ),
         (TRAIN, &["-s"], "Usage: train", ""),
         (
             TRAIN,
             &["--threads", "0", "heart_scale"],
             "",
-            "ERROR: Set a number after --threads.",
+            "ERROR: Set a number after --threads.\nRun liblinear-train --help for the options.\n",
         ),
         (
             TRAIN,
             &["-s", "8", "heart_scale"],
             "",
-            "ERROR: unknown solver type",
+            "ERROR: unknown solver type\n",
         ),
-        (TRAIN, &["-c", "0", "heart_scale"], "", "ERROR: C <= 0"),
+        (TRAIN, &["-c", "0", "heart_scale"], "", "ERROR: C <= 0\n"),
         (
             TRAIN,
             &["-v", "1", "heart_scale"],
             "Usage: train",
-            "n-fold cross validation: n must >= 2",
+            "n-fold cross validation: n must >= 2\n",
         ),
         (
             TRAIN,
             &["-C", "-s", "3", "heart_scale"],
             "Usage: train",
-            "Warm-start parameter search only available",
+            "Warm-start parameter search only available for -s 0, -s 2 and -s 11\n",
         ),
-        (TRAIN, &["none"], "", "can't open input file none"),
+        (TRAIN, &["none"], "", "can't open input file none\n"),
         (TRAIN, &[], "Usage: train", ""),
         (
             PREDICT,
             &["heart_scale", "none", "out"],
             "",
-            "can't open model file none",
+            "can't open model file none\n",
         ),
         (
             PREDICT,
             &["-b", "2", "a", "b", "c"],
             "",
-            "can't open input file a",
+            "can't open input file a\n",
         ),
-        (PREDICT, &["a", "b"], "", "can't open input file a"),
+        (PREDICT, &["a", "b"], "", "can't open input file a\n"),
     ] {
         let output = command(program, &folder, arguments);
         assert_eq!(output.status.code(), Some(1), "{arguments:?}");
@@ -385,11 +438,12 @@ fn commands_report_errors_and_json() {
                 text(&output.stdout)
             );
         } else {
-            assert!(
-                text(&output.stdout).starts_with(stdout),
-                "{arguments:?}: {:?}",
-                text(&output.stdout)
-            );
+            let expected = if program == TRAIN {
+                EXPECTED_C_TRAIN_HELP
+            } else {
+                EXPECTED_C_PREDICT_HELP
+            };
+            assert_eq!(text(&output.stdout), expected, "{arguments:?}");
         }
         if stderr.is_empty() {
             assert!(
@@ -398,11 +452,7 @@ fn commands_report_errors_and_json() {
                 text(&output.stderr)
             );
         } else {
-            assert!(
-                text(&output.stderr).starts_with(stderr),
-                "{arguments:?}: {:?}",
-                text(&output.stderr)
-            );
+            assert_eq!(text(&output.stderr), stderr, "{arguments:?}");
         }
     }
     for program in [TRAIN, PREDICT] {
@@ -621,7 +671,14 @@ fn the_reader_names_the_wrong_line() {
     );
     let path = folder("bytes").join("data");
     fs::write(&path, [0xff, 0xfe]).unwrap();
-    assert!(read_libsvm(path, -1.0).is_err());
+    // train.c:432-434 rejects this label when strtod consumes no number.
+    assert!(matches!(
+        read_libsvm(path, -1.0),
+        Err(Error::InvalidInput {
+            line: 1,
+            message: "Set the row label to a number."
+        })
+    ));
 }
 
 #[test]
